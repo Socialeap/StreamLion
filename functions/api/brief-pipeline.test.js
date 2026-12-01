@@ -18,7 +18,7 @@ const issue = (kind, message) => ({
   kind,
   field: "deliverables",
   message,
-  evidence: "Photos of stage",
+  evidencePassage: 1,
 });
 
 test("a conflicting text deadline cannot silently keep the generated choice after an empty recheck", async () => {
@@ -41,7 +41,7 @@ test("a conflicting text deadline cannot silently keep the generated choice afte
                         kind: "source_conflict",
                         field: "deliveryDeadline",
                         message: "Confirm Thursday or Friday",
-                        evidence: "Thursday or Friday",
+                        evidencePassage: 1,
                       },
                     ]
                   : [],
@@ -70,7 +70,7 @@ test("a conflicting delivery destination is cleared while its extracted wording 
                         kind: "source_conflict",
                         field: "deliveryDestination",
                         message: "Confirm destination",
-                        evidence: "studio A or B",
+                        evidencePassage: 1,
                       },
                     ]
                   : [],
@@ -120,7 +120,7 @@ test("generated output cannot reintroduce known private values into review or co
                     kind: "brief_error",
                     field: "scope",
                     message: "Ask Avery Jones",
-                    evidence: "Photos of stage",
+                    evidencePassage: 1,
                   },
                 ],
               },
@@ -169,7 +169,7 @@ test("generation and independent source review restore private references only a
           },
         });
       const evidence = JSON.parse(body.input[0].content);
-      assert.equal(evidence.brief, input.text);
+      assert.equal(evidence.briefPassages.join(""), input.text);
       assert.equal(evidence.candidate.fields.requesterEmail, email);
       return response({ issues: [] });
     },
@@ -208,7 +208,10 @@ test("a finding triggers exactly one full correction and a final check against t
     JSON.parse(requests[2].input[0].content).findings.issues[0].message,
     /omitted/,
   );
-  assert.equal(JSON.parse(requests[3].input[0].content).brief, input.text);
+  assert.equal(
+    JSON.parse(requests[3].input[0].content).briefPassages.join(""),
+    input.text,
+  );
   assert.match(result.fields.deliverables, /entrance width/);
 });
 
@@ -243,7 +246,7 @@ test("review rejection, malformed findings and unknown references fail without a
       issues: [
         {
           ...issue("source_conflict", "Conflict"),
-          evidence: "invented passage",
+          evidencePassage: 99,
         },
       ],
     },
@@ -259,4 +262,110 @@ test("review rejection, malformed findings and unknown references fail without a
     );
     assert.equal(calls, 2);
   }
+});
+
+test("a review cites exact wrapped source through a passage number", async () => {
+  const excerpt = "Please confirm the site\n   check-in contact.";
+  const text = `Capture the lobby.\n${excerpt}`;
+  const input = filterBrief(text);
+  const requests = [];
+  let calls = 0;
+  const result = await extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    input,
+    async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const data = JSON.parse(body.input[0].content);
+      calls++;
+      if (calls === 1 || calls === 3)
+        return response(intakeFor({ title: "Lobby scan" }));
+      requests.push({ data, schema: body.text.format.schema });
+      return response({
+        issues:
+          calls === 2
+            ? [
+                {
+                  kind: "source_gap",
+                  field: "accessInstructions",
+                  message: "Confirm the check-in contact",
+                  evidencePassage: 1,
+                },
+              ]
+            : [],
+      });
+    },
+  );
+  assert.equal(calls, 4);
+  for (const { data, schema } of requests) {
+    assert.deepEqual(data.briefPassages, [input.text]);
+    assert.equal(schema.properties.issues.maxItems, 12);
+    assert.equal(
+      schema.properties.issues.items.properties.evidencePassage.maximum,
+      1,
+    );
+  }
+  assert.ok(result.fields.unresolved.includes(input.text));
+});
+
+test("review preserves private reference and Unicode boundaries in source passages", async () => {
+  const secret = "Private Contact";
+  const input = filterBrief(`X${"x".repeat(293)} ${secret} 🌐`, {}, [secret]);
+  const token = input.privacy.entries[0].token;
+  let reviewInput;
+  await extractBrief({ OPENAI_API_KEY: "mock" }, input, async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.text.format.name !== "streamlion_brief_review")
+      return response(intakeFor({ title: "Verified capture" }));
+    reviewInput = JSON.parse(body.input[0].content);
+    return response({ issues: [] });
+  });
+  const { briefPassages } = reviewInput;
+  assert.equal(briefPassages.join(""), input.text);
+  assert.ok(briefPassages.every((passage) => passage.length <= 300));
+  assert.equal(
+    briefPassages.filter((passage) => passage.includes(token)).length,
+    1,
+  );
+  assert.ok(briefPassages.some((passage) => passage.includes("🌐")));
+  assert.doesNotMatch(JSON.stringify(reviewInput), /Private Contact/);
+});
+
+test("a rejected final review logs only the stage and bounded reason", async (t) => {
+  const { briefFailure } = await import("../../server/brief-failure.js");
+  const log = t.mock.method(console, "warn", () => {});
+  let calls = 0;
+  await assert.rejects(
+    extractBrief(
+      { OPENAI_API_KEY: "mock" },
+      filterBrief("Capture lobby."),
+      async () => {
+        calls++;
+        if (calls % 2) return response(intakeFor({ title: "Capture" }));
+        return response({
+          issues: [
+            {
+              kind: "source_gap",
+              field: "accessInstructions",
+              message: "Private reviewer text",
+              evidencePassage: calls === 2 ? 0 : 99,
+            },
+          ],
+        });
+      },
+    ),
+    (error) => {
+      const failure = briefFailure(error);
+      assert.equal(failure.errorCode, "invalid_review");
+      assert.equal(failure.reviewReason, undefined);
+      const diagnostic = JSON.parse(log.mock.calls[0].arguments[0]);
+      assert.equal(diagnostic.reviewStage, "final");
+      assert.equal(diagnostic.reviewReason, "evidence_passage");
+      assert.doesNotMatch(
+        JSON.stringify(diagnostic),
+        /Private reviewer text|Capture lobby/,
+      );
+      return true;
+    },
+  );
+  assert.equal(calls, 4);
 });

@@ -21,12 +21,28 @@ const messages = {
   processing_failed: "The prepared brief could not be processed safely.",
 };
 
+const reviewStages = new Set(["initial", "final"]);
+const reviewReasons = new Set([
+  "report_shape",
+  "issue_shape",
+  "evidence_passage",
+  "privacy_check",
+]);
+
 export class BriefFailure extends Error {
-  constructor(code, status) {
+  constructor(code, status, review) {
     super(code);
     this.code = Object.hasOwn(messages, code) ? code : "processing_failed";
     if (Number.isInteger(status) && status >= 400 && status <= 599)
       this.status = status;
+    if (
+      this.code === "invalid_review" &&
+      reviewStages.has(review?.stage) &&
+      reviewReasons.has(review?.reason)
+    ) {
+      this.reviewStage = review.stage;
+      this.reviewReason = review.reason;
+    }
   }
 }
 
@@ -41,6 +57,9 @@ export function briefFailure(error) {
       reference,
       ...(error instanceof BriefFailure && error.status
         ? { status: error.status }
+        : {}),
+      ...(error instanceof BriefFailure && error.reviewStage
+        ? { reviewStage: error.reviewStage, reviewReason: error.reviewReason }
         : {}),
     }),
   );
