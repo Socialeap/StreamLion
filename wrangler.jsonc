@@ -8,8 +8,8 @@
       "vars": {
         "ENABLE_CHATGPT_EXTENSION": "false",
         "ENABLE_AI_PILOT": "true",
-        "ENABLE_BRIEF_IMPORT": "false",
-        "STREAMLION_BRIEF_IMPORT_COST_APPROVED": "false",
+        "ENABLE_BRIEF_IMPORT": "true",
+        "STREAMLION_BRIEF_IMPORT_COST_APPROVED": "true",
         "STREAMLION_BRIEF_IMPORT_QA_ENABLED": "false",
         "STREAMLION_BRIEF_IMPORT_QA_COST_APPROVED": "false",
         "STREAMLION_BRIEF_IMPORT_QA_REPLACEMENT_APPROVED": "false",
