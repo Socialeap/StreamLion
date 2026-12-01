@@ -8,6 +8,7 @@ import { filterBrief } from "../../src/brief-privacy.js";
 import { intakeFor } from "../../src/project-schema.js";
 import { BRIEF_LIMITS, BRIEF_MODEL } from "../../src/brief-import-contract.js";
 import { purgeBriefState } from "../../ops/session-cleanup.js";
+import { briefGoodwillPreflight } from "../../scripts/preflight-brief-goodwill.mjs";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const otherId = "22222222-2222-4222-8222-222222222222";
@@ -31,13 +32,16 @@ const output = (value = project, overrides = {}) =>
       ...overrides,
     }),
   );
-async function fixture(t, { migration = true } = {}) {
+async function fixture(
+  t,
+  { migration = true, origin = "https://app.example" } = {},
+) {
   const sql = new DatabaseSync(":memory:");
   t.after(() => sql.close());
   for (const name of readdirSync(new URL("../../migrations/", import.meta.url))
     .filter(
       (name) =>
-        name.endsWith(".sql") && (migration || !name.startsWith("0016")),
+        name.endsWith(".sql") && (migration || !/^(0016|0031)_/.test(name)),
     )
     .sort())
     sql.exec(
@@ -80,7 +84,7 @@ async function fixture(t, { migration = true } = {}) {
     calls = 0;
   const env = {
     GOOGLE_SESSIONS: db,
-    GOOGLE_AUTH_ORIGIN: "https://app.example",
+    GOOGLE_AUTH_ORIGIN: origin,
     GOOGLE_TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 4).toString("base64url"),
     OPENAI_API_KEY: "mock-only",
     ENABLE_BRIEF_IMPORT: "true",
@@ -145,7 +149,7 @@ async function fixture(t, { migration = true } = {}) {
     handleBriefImport(
       {
         env,
-        request: new Request("https://app.example/api/brief-import/" + route, {
+        request: new Request(origin + "/api/brief-import/" + route, {
           method: body ? "POST" : "GET",
           headers: {
             Origin: env.GOOGLE_AUTH_ORIGIN,
@@ -198,6 +202,126 @@ async function fixture(t, { migration = true } = {}) {
     now: () => clock,
   };
 }
+
+test("the live owner can prepare a brief with goodwill and a failed job returns it once", async (t) => {
+  const f = await fixture(t, {
+    origin: "https://streamlion.transcendencemedia.com",
+  });
+  const email = "shakoure@transcendencemedia.com";
+  f.activate();
+  f.sql.exec(`
+    UPDATE streamlion_purchases_v1 SET status='refunded' WHERE google_subject='a';
+    UPDATE streamlion_credit_wallets_v1 SET balance_micros=0 WHERE google_subject='a';
+    UPDATE streamlion_promotional_wallets_v1 SET balance_micros=0 WHERE google_subject='a';
+    UPDATE streamlion_admin_policy_v1 SET enabled=1,grants_enabled=1 WHERE mode='live';
+  `);
+  f.sql
+    .prepare("INSERT INTO streamlion_admin_owners_v1 VALUES('live','a',?,1)")
+    .run(email);
+  f.sql
+    .prepare(
+      "INSERT INTO streamlion_accounts_v1(google_subject,email,first_known_at,first_known_source) VALUES('a',?,1,'fixture')",
+    )
+    .run(email);
+  f.sql.exec(
+    "INSERT INTO streamlion_owner_licenses_v1 VALUES('live','a',1,1,10000000)",
+  );
+  const now = f.now();
+  f.sql
+    .prepare(
+      "INSERT INTO streamlion_admin_windows_v1 VALUES('window','a','live',?,?,?)",
+    )
+    .run(now, now, now);
+  f.sql
+    .prepare(
+      "INSERT INTO streamlion_admin_authorizations_v1 VALUES('grant','live','a','window','hash',?,0,'grant')",
+    )
+    .run(now + 60000);
+  f.sql
+    .prepare(
+      "INSERT INTO streamlion_admin_grants_v1 VALUES('grant','live','a','a',10000000,?,?,'Owner allowance','grant','hash',1)",
+    )
+    .run(new Date(now).toISOString().slice(0, 7), now);
+  f.sql.exec(
+    "UPDATE streamlion_admin_policy_v1 SET grants_enabled=0 WHERE mode='live'",
+  );
+  const goodwill = () =>
+    f.sql
+      .prepare(
+        "SELECT balance_micros FROM streamlion_goodwill_available_v1 WHERE mode='live' AND google_subject='a'",
+      )
+      .get().balance_micros;
+  const quote = await (await f.call()).json();
+  assert.equal(quote.canPrepare, true);
+  assert.equal(quote.balanceMicros, 10000000);
+  const input = await f.input();
+  const prepared = await f.call("prepare", input);
+  assert.equal(prepared.status, 200);
+  assert.equal((await prepared.json()).state, "complete");
+  assert.equal(
+    (await (await f.call("prepare", input)).json()).state,
+    "complete",
+  );
+  assert.equal(f.calls(), 2);
+  assert.equal(goodwill(), 9850000);
+  const failed = await f.input(otherId);
+  const fetcher = async () => {
+    assert.equal(goodwill(), 9700000);
+    return new Response(null, { status: 500 });
+  };
+  assert.equal(
+    (await (await f.call("prepare", failed, { fetcher })).json()).state,
+    "failed",
+  );
+  assert.equal(
+    (await (await f.call("prepare", failed)).json()).state,
+    "failed",
+  );
+  assert.equal(goodwill(), 9850000);
+  assert.equal(f.balance(), 0);
+  assert.deepEqual(
+    f.sql
+      .prepare(
+        "SELECT state, amount_micros FROM streamlion_goodwill_allocations_v1 WHERE kind='brief' ORDER BY request_id",
+      )
+      .all()
+      .map((row) => [row.state, row.amount_micros]),
+    [
+      ["complete", 150000],
+      ["failed", 150000],
+    ],
+  );
+});
+
+test("brief goodwill preflight distinguishes legacy, installed, and partial trigger sets", async (t) => {
+  const f = await fixture(t);
+  const schema = () => ({
+    schema: f.sql
+      .prepare("SELECT name,type,sql FROM sqlite_master WHERE sql IS NOT NULL")
+      .all(),
+  });
+  assert.equal(briefGoodwillPreflight(schema()).migration, "already_applied");
+  f.sql.exec("DROP TRIGGER streamlion_brief_finish_v2");
+  assert.throws(() => briefGoodwillPreflight(schema()), /Partial or altered/);
+
+  const legacy = await fixture(t, { migration: false });
+  legacy.sql.exec(
+    readFileSync(
+      new URL("../../migrations/0016_brief_import.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.equal(
+    briefGoodwillPreflight({
+      schema: legacy.sql
+        .prepare(
+          "SELECT name,type,sql FROM sqlite_master WHERE sql IS NOT NULL",
+        )
+        .all(),
+    }).migration,
+    "pending",
+  );
+});
 
 test("migration is additive and inactive; missing migration or any disabled approval makes no provider call", async (t) => {
   const f = await fixture(t, { migration: false });
