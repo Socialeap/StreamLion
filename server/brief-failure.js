@@ -1,5 +1,10 @@
-// Closed diagnostic vocabulary only. Never pass provider error text, source,
-// credentials, account IDs or job IDs into a log or customer-facing error.
+import { PROJECT_FIELDS } from "../src/project-schema.js";
+
+// Keep logs limited to known codes and field keys. The signed-in request may
+// see bounded, privacy-checked review findings, without their evidence excerpts.
+const reviewFieldLabels = new Map(
+  PROJECT_FIELDS.map((field) => [field.key, field.label]),
+);
 const messages = {
   result_size: "The restored brief exceeded the recoverable size limit.",
   request_size: "The preparation request exceeded the allowed size.",
@@ -43,12 +48,32 @@ export class BriefFailure extends Error {
       this.reviewStage = review.stage;
       this.reviewReason = review.reason;
     }
+    if (this.code === "review_failed" && Array.isArray(review?.findings))
+      this.reviewFindings = review.findings
+        .filter(
+          (finding) =>
+            finding?.kind === "brief_error" &&
+            reviewFieldLabels.has(finding.field) &&
+            typeof finding.message === "string" &&
+            finding.message.trim() &&
+            [...finding.message].length <= 400,
+        )
+        .slice(0, 12);
   }
 }
 
 export function briefFailure(error) {
   const code = error instanceof BriefFailure ? error.code : "processing_failed";
   const reference = crypto.randomUUID();
+  const findings =
+    error instanceof BriefFailure ? error.reviewFindings || [] : [];
+  const summary = findings.slice(0, 3).map(({ field, message }) => {
+    const safeMessage = message
+      .replace(/SLP_\d+_|\[PRIVATE_ACCESS_REMOVED\]/g, "[private detail]")
+      .replace(/\s+/gu, " ")
+      .trim();
+    return `${reviewFieldLabels.get(field)} — ${safeMessage}`;
+  });
   console.warn(
     JSON.stringify({
       service: "streamlion",
@@ -61,11 +86,22 @@ export function briefFailure(error) {
       ...(error instanceof BriefFailure && error.reviewStage
         ? { reviewStage: error.reviewStage, reviewReason: error.reviewReason }
         : {}),
+      ...(findings.length
+        ? {
+            reviewStage: "final",
+            reviewFields: [...new Set(findings.map(({ field }) => field))],
+          }
+        : {}),
     }),
   );
   return {
     errorCode: code,
     reference,
-    error: `${messages[code]} Reserved credits were returned; your draft is unchanged. Reference: ${reference}.`,
+    error: [
+      messages[code],
+      ...summary,
+      "Reserved credits were returned; your draft is unchanged.",
+      `Reference: ${reference}.`,
+    ].join(" "),
   };
 }

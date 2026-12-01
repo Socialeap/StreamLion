@@ -369,3 +369,84 @@ test("a rejected final review logs only the stage and bounded reason", async (t)
   );
   assert.equal(calls, 4);
 });
+
+test("a proposed visit and missing site contact reach final review without unconfirmed guesses", async () => {
+  const source =
+    "Field scan Thursday, December 3, arriving around 10 AM. Please tell us who the team should check in with.";
+  const input = filterBrief(source);
+  const candidate = intakeFor({
+    title: "Store scan",
+    scope: "Scan the store",
+    proposedTimes: "Thursday, December 3, around 10 AM",
+    startLocal: "2026-12-03T10:00",
+    endLocal: "2026-12-03T12:00",
+    timeZone: "America/New_York",
+    appointmentStatus: "confirmed",
+    contact1Name: "Store manager",
+  });
+  const gaps = [
+    {
+      kind: "source_gap",
+      field: "timeZone",
+      message: "No time zone was given",
+      evidencePassage: 0,
+    },
+    {
+      kind: "source_gap",
+      field: "appointmentStatus",
+      message: "Arrival was described as approximate",
+      evidencePassage: 1,
+    },
+    {
+      kind: "source_gap",
+      field: "contact1Name",
+      message: "The check-in contact was requested",
+      evidencePassage: 1,
+    },
+  ];
+  const requests = [];
+  const result = await extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    input,
+    async (_url, init) => {
+      const request = JSON.parse(JSON.parse(init.body).input[0].content);
+      requests.push(request);
+      if (requests.length % 2) return response(candidate);
+      if (requests.length === 2) return response({ issues: gaps });
+      const filled = [
+        "timeZone",
+        "startLocal",
+        "endLocal",
+        "appointmentStatus",
+        "contact1Name",
+      ].find((field) => request.candidate.fields[field]);
+      return response({
+        issues: filled
+          ? [
+              {
+                kind: "brief_error",
+                field: filled,
+                message:
+                  "The corrected draft still asserts an unconfirmed detail",
+                evidencePassage: 1,
+              },
+            ]
+          : [],
+      });
+    },
+  );
+  assert.equal(requests.length, 4);
+  const finalCandidate = requests[3].candidate.fields;
+  for (const field of [
+    "timeZone",
+    "startLocal",
+    "endLocal",
+    "appointmentStatus",
+    "contact1Name",
+  ]) {
+    assert.equal(finalCandidate[field], "", field);
+    assert.equal(result.fields[field], "", field);
+  }
+  assert.equal(result.fields.proposedTimes, candidate.fields.proposedTimes);
+  assert.match(result.fields.unresolved, /check-in contact was requested/);
+});
