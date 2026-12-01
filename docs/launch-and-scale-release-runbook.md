@@ -83,7 +83,7 @@ Previously skipped messages have their payload replaced and are not replayed by 
 
 ## Gate 4 — frontend release and public read-only checks
 
-Verify frontend assets and Functions against the approved merged SHA through the existing Pages pipeline. Changes to first-run setup, account status or installation also require the [new-user acceptance checks](first-run-setup.md#release-gates). This gate does not authorize public sales or activation.
+Verify frontend assets and Functions against the approved merged SHA through the existing Pages pipeline. Before building or retrying a production deployment, run `node scripts/verify-brief-release-config.mjs` on the exact candidate. A Git-integrated build can reapply the Wrangler values even when the dashboard currently shows both gates enabled. For a direct upload without Wrangler configuration, also verify both production bindings before uploading. The public release probe below requires the production brief endpoint to reach its sign-in gate. Investigate any failure before calling the release ready. An intentional pause requires explicit approval and coordinated updates to the expected settings and release checks. Changes to first-run setup, account status or installation also require the [new-user acceptance checks](first-run-setup.md#release-gates). This gate does not authorize public sales or activation.
 
 Use the actual script entry points; there are no corresponding `npm run verify:release`, `verify:purchases`, or `verify:credits` aliases:
 

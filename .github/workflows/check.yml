@@ -19,6 +19,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Verify production brief preparation configuration
+        run: node scripts/verify-brief-release-config.mjs
       - run: npm test
       - run: npm run build
       - run: npx wrangler pages functions build --outdir=/tmp/streamlion-functions --compatibility-flags=nodejs_compat
