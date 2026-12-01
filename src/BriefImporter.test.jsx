@@ -437,8 +437,14 @@ test("PDF text and quoted price lead to review; explicit use fills only empty fi
       "Capture 10 Example Street.",
     ),
   );
-  fireEvent.click(
-    ui.getByRole("button", { name: "Preview what OpenAI will receive" }),
+  assert.doesNotMatch(
+    ui.getByLabelText("Text for OpenAI").value,
+    /10 Example Street/,
+  );
+  assert.equal(prepared, undefined);
+  assert(
+    !ui.getByRole("button", { name: "Prepare my project · 12 credits" })
+      .disabled,
   );
   fireEvent.click(
     ui.getByRole("button", { name: "Prepare my project · 12 credits" }),

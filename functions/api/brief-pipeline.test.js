@@ -21,6 +21,33 @@ const issue = (kind, message) => ({
   evidencePassage: 1,
 });
 
+test("property size needs a matching area stated in the brief even if review misses a guess", async () => {
+  for (const [source, propertySizeSqFt, expected] of [
+    [
+      "Scan shop #500 on Thursday. Property size has not been shared.",
+      "500",
+      "",
+    ],
+    ["Scan the 1,250-square-foot shop.", "1250", "1250"],
+    ["Property size (sq ft): 1,250", "1250", "1250"],
+    ["Scan the 1,250 sq ft shop.", "500", ""],
+  ]) {
+    let calls = 0;
+    const result = await extractBrief(
+      { OPENAI_API_KEY: "mock" },
+      filterBrief(source),
+      async () =>
+        response(
+          ++calls === 1
+            ? intakeFor({ title: "Capture", propertySizeSqFt })
+            : { issues: [] },
+        ),
+    );
+    assert.equal(result.fields.propertySizeSqFt, expected, source);
+    if (!expected) assert.match(result.fields.unresolved, /property size/i);
+  }
+});
+
 test("a conflicting text deadline cannot silently keep the generated choice after an empty recheck", async () => {
   let calls = 0;
   const input = filterBrief(

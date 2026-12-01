@@ -100,14 +100,16 @@ export default function BriefImporter({
     if (!file) return;
     setBusy(true);
     setError("");
+    setNotice("");
+    setPreview(null);
     try {
       const value = await readFile(file);
       setText(value.text);
       setSourceName(value.sourceName);
-      setPreview(null);
       setPrivatePhrases([]);
+      setPreview(filterBrief(value.text, fields));
       setNotice(
-        "PDF text loaded on this device. Review it before confirming preparation.",
+        "Review the privacy preview below, then select Prepare my project.",
       );
     } catch (e) {
       setError(e.message);
@@ -385,6 +387,11 @@ export default function BriefImporter({
               >
                 Preview what OpenAI will receive
               </button>
+              {!!text.trim() && !preview && (
+                <p className="hint" role="status">
+                  Open the privacy preview to enable Prepare my project.
+                </p>
+              )}
               {preview && (
                 <>
                   <label htmlFor="native-filtered-text">Text for OpenAI</label>
