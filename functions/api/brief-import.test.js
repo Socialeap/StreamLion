@@ -1568,3 +1568,57 @@ test("daily cleanup supports pre-migration databases, erases expired results and
   assert.equal(row.state, "complete");
   assert.equal(f.balance(), 900000);
 });
+
+test("a persistent content finding is shown only on the signed-in refunded response", async (t) => {
+  const f = await fixture(t);
+  f.activate();
+  const input = {
+    ...(await f.input()),
+    ...filterBrief("Client: Avery Jones\nArrive around 10 AM."),
+  };
+  const reference = input.privacy.entries.find(
+    ({ value }) => value === "Avery Jones",
+  ).token;
+  const log = t.mock.method(console, "warn", () => {});
+  let calls = 0;
+  const fetcher = async () => {
+    calls++;
+    return calls % 2
+      ? output()
+      : output({
+          issues: [
+            {
+              kind: "brief_error",
+              field: "appointmentStatus",
+              message: `The source gives ${reference} an approximate arrival, without confirming the appointment`,
+              evidencePassage: 1,
+            },
+          ],
+        });
+  };
+  const body = await (await f.call("prepare", input, { fetcher })).json();
+  assert.equal(body.state, "failed");
+  assert.equal(body.errorCode, "review_failed");
+  assert.match(
+    body.error,
+    /Appointment status.*\[private detail\].*approximate arrival/,
+  );
+  assert.doesNotMatch(body.error, /Avery Jones|SLP_|Arrive around 10 AM/);
+  assert.equal(f.balance(), 1050000);
+  assert.equal(calls, 4);
+  const warning = JSON.parse(log.mock.calls[0].arguments[0]);
+  assert.equal(warning.reviewStage, "final");
+  assert.deepEqual(warning.reviewFields, ["appointmentStatus"]);
+  assert.doesNotMatch(
+    JSON.stringify(warning),
+    /Avery Jones|SLP_|approximate arrival|Arrive around/,
+  );
+  const saved = f.sql
+    .prepare("SELECT state, result FROM streamlion_brief_jobs_v1")
+    .get();
+  assert.equal(saved.state, "failed");
+  assert.equal(saved.result, null);
+  const retry = await (await f.call("prepare", input, { fetcher })).json();
+  assert.doesNotMatch(retry.error, /approximate arrival/);
+  assert.equal(calls, 4);
+});
