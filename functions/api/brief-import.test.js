@@ -464,7 +464,7 @@ test("four-pass correction charges one job and restores encrypted results for a 
             kind: "brief_error",
             field: "deliverables",
             message: "Entrance measurement omitted",
-            evidence: "Measure entrance width.",
+            evidencePassage: 1,
           },
         ],
       });
@@ -548,7 +548,7 @@ test("failures in review, correction and recheck refund once and never replay pa
                   kind: "brief_error",
                   field: "scope",
                   message: "Missing stairs",
-                  evidence: "stairs",
+                  evidencePassage: 1,
                 },
               ],
             });
