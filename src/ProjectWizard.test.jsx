@@ -186,6 +186,10 @@ test("mocked in-app brief requires explicit review, preserves existing draft fie
   );
   assert.equal(readDraft(key).fields.address, "10 Example Street");
   assert.equal(readDraft(key).fields.unresolved, "Confirm visit date");
+  fireEvent.click(ui.getByRole("button", { name: /^Step 4:/ }));
+  assert(ui.getByText(/confirm who to check in with/i));
+  fireEvent.click(ui.getByRole("button", { name: /^Step 7:/ }));
+  assert(ui.getByText(/payment details are blank/i));
   assert.equal(saves, 0);
   assert.equal(prepares, 1);
   fireEvent.click(ui.getByRole("button", { name: "Save draft on device" }));

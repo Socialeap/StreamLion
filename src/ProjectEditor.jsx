@@ -602,6 +602,31 @@ export default function ProjectEditor({
           ) : (
             <fieldset className="wizard-fields" disabled={busy}>
               <legend className="sr-only">{current.group}</legend>
+              {current.group === "Contacts" &&
+                !fields.contact1Name &&
+                !fields.contact2Name && (
+                  <p className="hint">
+                    Confirm who to check in with at the site. Leave the on-site
+                    contact fields blank until you know.
+                  </p>
+                )}
+              {current.group === "Schedule" &&
+                fields.proposedTimes &&
+                !fields.startLocal && (
+                  <p className="hint">
+                    The proposed time is recorded below. Add the exact start
+                    time and time zone once confirmed.
+                  </p>
+                )}
+              {current.group === "Money" &&
+                !PROJECT_FIELDS.some(
+                  (field) => field.group === "Money" && fields[field.key],
+                ) && (
+                  <p className="hint">
+                    Payment details are blank. Add the fee, currency and any
+                    terms once you have them.
+                  </p>
+                )}
               <div className="form-row">
                 {PROJECT_FIELDS.filter(
                   (field) => field.group === current.group,
