@@ -1,6 +1,5 @@
-const base = new URL(
-  process.argv[2] || "https://streamlion.transcendencemedia.com",
-);
+const productionOrigin = "https://streamlion.transcendencemedia.com";
+const base = new URL(process.argv[2] || productionOrigin);
 const expected = process.argv[3];
 if (base.protocol !== "https:" && base.hostname !== "127.0.0.1")
   throw new Error("Use the exact HTTPS release address.");
@@ -52,6 +51,13 @@ try {
     config.value.persistentEnabled !== true
   )
     throw new Error("Public Google configuration is incomplete.");
+  if (base.origin === productionOrigin) {
+    const brief = await read("/api/brief-import/config");
+    if (brief.value.enabled !== false || brief.value.reason !== "sign_in")
+      throw new Error(
+        "Production brief preparation did not reach the sign-in gate.",
+      );
+  }
   console.log(
     JSON.stringify(
       { passed: true, revision: release.value.revision, checks },
