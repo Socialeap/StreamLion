@@ -241,6 +241,19 @@ export async function handleBriefImport(
       ]),
     );
     const funding = await sharedWallet(db, mode, subject);
+    const goodwillSupported =
+      mode === "live" &&
+      (
+        await db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='trigger' AND name IN ('streamlion_brief_reserve_v2','streamlion_brief_debit_v2','streamlion_brief_finish_v2')",
+          )
+          .first()
+      )?.n === 3;
+    const balanceMicros =
+      mode === "live" && !goodwillSupported
+        ? funding.available - (funding.hold ? 0 : funding.goodwill)
+        : funding.available;
     const capacity = qa ? await briefQACapacity(db, limits) : null;
     if (config && qa && !capacity.available)
       return reply({
@@ -251,7 +264,7 @@ export async function handleBriefImport(
       });
     const canPrepare =
       !funding.hold &&
-      funding.available >= policy.price_micros &&
+      balanceMicros >= policy.price_micros &&
       (!qa ||
         (funding.promotional === 0 && funding.purchased >= BRIEF_QA.price));
     if (config)
@@ -260,7 +273,7 @@ export async function handleBriefImport(
         scope,
         quoteKey,
         priceMicros: policy.price_micros,
-        balanceMicros: funding.available,
+        balanceMicros,
         canPrepare,
         maxCharacters: BRIEF_LIMITS.characters,
         workflowVersion: BRIEF_WORKFLOW.version,
@@ -360,12 +373,17 @@ export async function handleBriefImport(
         },
         409,
       );
+    const promoFunds = goodwillSupported
+      ? "(COALESCE(w.balance_micros,0)+COALESCE((SELECT balance_micros FROM streamlion_goodwill_available_v1 WHERE mode=p.mode AND google_subject=wanted.subject),0))"
+      : "COALESCE(w.balance_micros,0)";
     try {
       const reserved = await db
         .prepare(
           `INSERT INTO streamlion_brief_jobs_v1(mode,google_subject,request_id,scope,input_hash,quote_key,price_micros,reserve_micros,promotional,purchased,created_at,expires_at)
-        SELECT ?,?,?,?,?,?,p.price_micros,p.reserve_micros,MIN(p.price_micros,COALESCE(w.balance_micros,0)),p.price_micros-MIN(p.price_micros,COALESCE(w.balance_micros,0)),?,?
-        FROM streamlion_brief_policy_v1 p LEFT JOIN streamlion_promotional_wallets_v1 w ON w.mode=p.mode AND w.google_subject=? WHERE p.mode=? AND p.price_micros=? AND p.reserve_micros=?` +
+        SELECT ?,?,?,?,?,?,p.price_micros,p.reserve_micros,MIN(p.price_micros,${promoFunds}),p.price_micros-MIN(p.price_micros,${promoFunds}),?,?
+        FROM streamlion_brief_policy_v1 p CROSS JOIN (SELECT ? AS subject) wanted
+        LEFT JOIN streamlion_promotional_wallets_v1 w ON w.mode=p.mode AND w.google_subject=wanted.subject
+        WHERE p.mode=? AND p.price_micros=? AND p.reserve_micros=?` +
             (qa
               ? limits.replacement
                 ? BRIEF_QA_REPLACEMENT_RESERVATION

@@ -1,3 +1,4 @@
+import { projectBeforeBriefGoodwill } from "./preflight-brief-goodwill.mjs";
 import { projectBeforeIntakeEmbeds } from "./preflight-intake-embeds.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
@@ -15,7 +16,7 @@ const same = (a, b) =>
 function classify(input, projectionOnly) {
   if (!Array.isArray(input?.schema) || !input.stamps)
     throw Error("Provide the complete schema and version stamps; STOP.");
-  input = projectBeforeIntakeEmbeds(input);
+  input = projectBeforeIntakeEmbeds(projectBeforeBriefGoodwill(input));
   const actual = new Map(input.schema.map((row) => [row.name, row]));
   if (actual.size !== input.schema.length)
     throw Error("Duplicate schema marker; STOP.");
