@@ -107,7 +107,7 @@ test("starting a preparation is disabled while saving a new draft", async (t) =>
   fireEvent.click(ui.getByRole("button", { name: "Save draft on device" }));
   try {
     assert(
-      ui.getByRole("button", { name: "Upload a brief or paste text" }).disabled,
+      ui.getByRole("button", { name: "Upload files or paste text" }).disabled,
     );
   } finally {
     await act(async () => release());
@@ -161,10 +161,10 @@ test("mocked in-app brief requires explicit review, preserves existing draft fie
     ui.getByRole("button", { name: "Step 1: Start with your project brief" }),
   );
   fireEvent.click(
-    ui.getByRole("button", { name: "Upload a brief or paste text" }),
+    ui.getByRole("button", { name: "Upload files or paste text" }),
   );
   await waitFor(() => assert(ui.getByText(/12 credits \(\$0.15\)/)));
-  fireEvent.change(ui.getByLabelText(/Or, paste the PDF text/), {
+  fireEvent.change(ui.getByLabelText(/Paste any project notes/), {
     target: { value: "Capture 10 Example Street" },
   });
   fireEvent.click(

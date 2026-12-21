@@ -75,12 +75,12 @@ test("privacy preview masks contacts before sending and recovery needs no local 
     />,
   );
   fireEvent.click(
-    ui.getByRole("button", { name: "Upload a brief or paste text" }),
+    ui.getByRole("button", { name: "Upload files or paste text" }),
   );
   await waitFor(() =>
     assert(ui.getByRole("button", { name: /Prepare my project ·/ })),
   );
-  fireEvent.change(ui.getByLabelText(/Or, paste the PDF text/), {
+  fireEvent.change(ui.getByLabelText(/Paste any project notes/), {
     target: {
       value:
         "Client: Jane Smith\nEmail jane@example.test\nPhotos of stage\nDoor code: 9842",
@@ -138,7 +138,7 @@ test("replacement QA shows one attempt and preserves the original expiry", async
     />,
   );
   fireEvent.click(
-    ui.getByRole("button", { name: "Upload a brief or paste text" }),
+    ui.getByRole("button", { name: "Upload files or paste text" }),
   );
   await waitFor(() => assert(ui.getByText(/Owner-only replacement QA/)));
   assert.match(
@@ -186,12 +186,12 @@ test("a classified failed replacement preserves source and draft and never sugge
     />,
   );
   fireEvent.click(
-    ui.getByRole("button", { name: "Upload a brief or paste text" }),
+    ui.getByRole("button", { name: "Upload files or paste text" }),
   );
   await waitFor(() =>
     assert(ui.getByRole("button", { name: "Prepare my project · 8 credits" })),
   );
-  fireEvent.change(ui.getByLabelText(/Or, paste the PDF text/), {
+  fireEvent.change(ui.getByLabelText(/Paste any project notes/), {
     target: {
       value:
         "Keep these NYC venue details and the exact 6 7/16 inch measurement.",
@@ -206,7 +206,7 @@ test("a classified failed replacement preserves source and draft and never sugge
   await waitFor(() => assert(ui.getByText(new RegExp(reference))));
   assert(ui.getByText(/replacement QA attempt has been used/));
   assert.equal(
-    ui.getByLabelText(/Or, paste the PDF text/).value,
+    ui.getByLabelText(/Paste any project notes/).value,
     "Keep these NYC venue details and the exact 6 7/16 inch measurement.",
   );
   assert(ui.getByRole("button", { name: "Prepare my project" }).disabled);
@@ -261,12 +261,12 @@ test("pending preparation refreshes the reserved balance and remaining attempts 
     />,
   );
   fireEvent.click(
-    ui.getByRole("button", { name: "Upload a brief or paste text" }),
+    ui.getByRole("button", { name: "Upload files or paste text" }),
   );
   await waitFor(() =>
     assert.match(ui.getByText(/Owner-only QA/).textContent, /3 of 3/),
   );
-  fireEvent.change(ui.getByLabelText(/Or, paste the PDF text/), {
+  fireEvent.change(ui.getByLabelText(/Paste any project notes/), {
     target: { value: "Synthetic venue brief" },
   });
   fireEvent.click(
@@ -284,7 +284,7 @@ test("pending preparation refreshes the reserved balance and remaining attempts 
   );
   assert(ui.getByRole("button", { name: "Recover prepared brief" }));
   assert.equal(
-    ui.getByLabelText(/Or, paste the PDF text/).value,
+    ui.getByLabelText(/Paste any project notes/).value,
     "Synthetic venue brief",
   );
   assert(readPendingBrief("pending-draft"));
@@ -309,7 +309,7 @@ test("owner QA displays its remaining attempts and expiry without suggesting a c
     />,
   );
   fireEvent.click(
-    ui.getByRole("button", { name: "Upload a brief or paste text" }),
+    ui.getByRole("button", { name: "Upload files or paste text" }),
   );
   await waitFor(() => assert(ui.getByText(/Owner-only QA/)));
   assert.match(
@@ -335,14 +335,14 @@ test("exhausted QA preserves pasted source and explains recovery instead of top-
     />,
   );
   fireEvent.click(
-    ui.getByRole("button", { name: "Upload a brief or paste text" }),
+    ui.getByRole("button", { name: "Upload files or paste text" }),
   );
-  fireEvent.change(ui.getByLabelText(/Or, paste the PDF text/), {
+  fireEvent.change(ui.getByLabelText(/Paste any project notes/), {
     target: { value: "Synthetic venue brief" },
   });
   await waitFor(() => assert(ui.getByText(/All three owner QA attempts/)));
   assert.equal(
-    ui.getByLabelText(/Or, paste the PDF text/).value,
+    ui.getByLabelText(/Paste any project notes/).value,
     "Synthetic venue brief",
   );
   assert(
@@ -369,7 +369,7 @@ test("disabled importer exposes PDF tips and preserves source text without prepa
     />,
   );
   fireEvent.click(
-    ui.getByRole("button", { name: "Upload a brief or paste text" }),
+    ui.getByRole("button", { name: "Upload files or paste text" }),
   );
   await waitFor(() =>
     assert(ui.getByRole("status").textContent.includes("not open")),
@@ -379,17 +379,17 @@ test("disabled importer exposes PDF tips and preserves source text without prepa
       .getByText("Easy ways to turn emails or messages into a PDF")
       .closest("details"),
   );
-  fireEvent.change(ui.getByLabelText(/Or, paste the PDF text/), {
+  fireEvent.change(ui.getByLabelText(/Paste any project notes/), {
     target: { value: "My email thread" },
   });
   assert(ui.getByRole("button", { name: "Prepare my project" }).disabled);
   fireEvent.click(ui.getByRole("button", { name: "Hide brief preparation" }));
   fireEvent.click(
-    ui.getByRole("button", { name: "Upload a brief or paste text" }),
+    ui.getByRole("button", { name: "Upload files or paste text" }),
   );
   await waitFor(() =>
     assert.equal(
-      ui.getByLabelText(/Or, paste the PDF text/).value,
+      ui.getByLabelText(/Paste any project notes/).value,
       "My email thread",
     ),
   );
@@ -425,15 +425,15 @@ test("PDF text and quoted price lead to review; explicit use fills only empty fi
     />,
   );
   fireEvent.click(
-    ui.getByRole("button", { name: "Upload a brief or paste text" }),
+    ui.getByRole("button", { name: "Upload files or paste text" }),
   );
   await waitFor(() => assert(ui.getByText(/12 credits \(\$0.15\)/)));
-  fireEvent.change(ui.getByLabelText("Choose brief PDF"), {
-    target: { files: [{ name: "capture.pdf" }] },
+  fireEvent.change(ui.getByLabelText("Add brief files"), {
+    target: { files: [new File(["PDF"], "capture.pdf")] },
   });
   await waitFor(() =>
     assert.equal(
-      ui.getByLabelText(/Or, paste the PDF text/).value,
+      ui.getByLabelText("Text from capture.pdf").value,
       "Capture 10 Example Street.",
     ),
   );
@@ -468,6 +468,173 @@ test("PDF text and quoted price lead to review; explicit use fills only empty fi
   assert.equal(readPendingBrief("draft"), null);
 });
 
+test("one preparation uses files added in separate selections and pasted notes", async (t) => {
+  t.after(cleanup);
+  localStorage.clear();
+  const submissions = [];
+  const ui = render(
+    <BriefImporter
+      draftKey="multi-file"
+      fields={fields}
+      onUse={() => {}}
+      request={async (route, body) => {
+        if (route === "config") return config;
+        submissions.push(body);
+        return completed;
+      }}
+    />,
+  );
+  fireEvent.click(
+    ui.getByRole("button", { name: "Upload files or paste text" }),
+  );
+  await waitFor(() => assert(ui.getByText(/12 credits \(\$0.15\)/)));
+  const picker = ui.getByLabelText("Add brief files");
+  const prepare = ui.getByRole("button", { name: /Prepare my project ·/ });
+  assert(picker.multiple);
+  fireEvent.change(picker, {
+    target: {
+      files: [
+        new File(["Capture the south hall."], "Private scope.txt"),
+        new File(["Capture the courtyard."], "remove-me.txt"),
+      ],
+    },
+  });
+  await ui.findByText("Document 2 · remove-me.txt");
+  fireEvent.change(picker, {
+    target: {
+      files: [
+        new File(
+          ["Contact coordinator@example.test. Bring a level."],
+          "Private visit notes.txt",
+        ),
+      ],
+    },
+  });
+  await ui.findByText("Document 3 · Private visit notes.txt");
+  fireEvent.click(ui.getByRole("button", { name: /Remove remove-me.txt/ }));
+  assert.equal(ui.queryByLabelText("Text for OpenAI"), null);
+  assert(prepare.disabled);
+  fireEvent.change(ui.getByLabelText(/Paste any project notes/), {
+    target: { value: "Include the entry sign." },
+  });
+  fireEvent.click(
+    ui.getByRole("button", { name: "Preview what OpenAI will receive" }),
+  );
+  const preview = ui.getByLabelText("Text for OpenAI").value;
+  assert.match(preview, /\[Document 1\]\nCapture the south hall/);
+  assert.match(preview, /\[Document 2\]\nContact SLP_1_.*Bring a level/);
+  assert.match(preview, /\[Pasted notes\]\nInclude the entry sign/);
+  assert.doesNotMatch(
+    preview,
+    /courtyard|coordinator@example|Private scope|Private visit notes/,
+  );
+  assert.equal(submissions.length, 0);
+  fireEvent.click(prepare);
+  await ui.findByRole("region", { name: "Review prepared brief" });
+  assert.equal(submissions.length, 1);
+  assert.equal(submissions[0].text, preview);
+  assert.equal(submissions[0].sourceName, "Project brief");
+  assert(!JSON.stringify(submissions[0]).includes(".txt"));
+});
+
+test("file limits reject the selection before reading and preserve previously added files", async (t) => {
+  t.after(cleanup);
+  localStorage.clear();
+  const reads = [];
+  const ui = render(
+    <BriefImporter
+      draftKey="file-limits"
+      fields={fields}
+      onUse={() => {}}
+      request={async () => config}
+      readFile={async (file) => {
+        reads.push(file.name);
+        return { text: "Capture the hall." };
+      }}
+    />,
+  );
+  fireEvent.click(
+    ui.getByRole("button", { name: "Upload files or paste text" }),
+  );
+  await waitFor(() => assert(ui.getByText(/12 credits \(\$0.15\)/)));
+  const picker = ui.getByLabelText("Add brief files");
+  const limit = 5 * 1024 * 1024;
+  const choose = (files) => fireEvent.change(picker, { target: { files } });
+  choose([{ name: "keep.pdf", size: limit }]);
+  await ui.findByText("Document 1 · keep.pdf");
+
+  for (const [files, error] of [
+    [
+      [{ name: "oversized.pdf", size: limit + 1 }],
+      /oversized.pdf exceeds 5 MB/,
+    ],
+    [
+      [1, 2, 3].map((n) => ({ name: `${n}.pdf`, size: limit })),
+      /15 MB or less/,
+    ],
+    [
+      [1, 2, 3, 4, 5].map((n) => ({ name: `${n}.txt`, size: 1 })),
+      /up to 5 files total/,
+    ],
+    [[{ name: "empty.txt", size: 0 }], /empty.txt is empty/],
+  ]) {
+    choose(files);
+    assert.match(ui.getByRole("alert").textContent, error);
+    assert(ui.getByText("Document 1 · keep.pdf"));
+    assert.equal(ui.queryByLabelText("Text for OpenAI"), null);
+  }
+  assert.deepEqual(reads, ["keep.pdf"]);
+});
+
+test("trim extracted text to fit the combined limit and refresh the preview after an edit", async (t) => {
+  t.after(cleanup);
+  localStorage.clear();
+  const ui = render(
+    <BriefImporter
+      draftKey="trim-brief"
+      fields={fields}
+      onUse={() => {}}
+      request={async () => config}
+    />,
+  );
+  fireEvent.click(
+    ui.getByRole("button", { name: "Upload files or paste text" }),
+  );
+  await waitFor(() => assert(ui.getByText(/12 credits \(\$0.15\)/)));
+  fireEvent.change(ui.getByLabelText("Add brief files"), {
+    target: {
+      files: [
+        new File(["x".repeat(6001)], "notes.txt"),
+        new File(["Capture the lobby."], "scope.txt"),
+      ],
+    },
+  });
+  await ui.findByText(/Open a file above to trim/);
+  const review = ui.getByRole("button", {
+    name: "Preview what OpenAI will receive",
+  });
+  const prepare = ui.getByRole("button", { name: /Prepare my project ·/ });
+  assert(review.disabled);
+  assert(prepare.disabled);
+  fireEvent.click(ui.getByText("Document 1 · notes.txt"));
+  const source = ui.getByLabelText("Text from notes.txt");
+  assert.equal(source.value.length, 6001);
+  fireEvent.change(source, { target: { value: "Start at the side door." } });
+  fireEvent.click(review);
+  assert.match(
+    ui.getByLabelText("Text for OpenAI").value,
+    /side door[\s\S]*lobby/,
+  );
+  assert(!prepare.disabled);
+  fireEvent.change(source, { target: { value: "Start at reception." } });
+  assert(prepare.disabled);
+  fireEvent.click(review);
+  assert.match(
+    ui.getByLabelText("Text for OpenAI").value,
+    /reception[\s\S]*lobby/,
+  );
+});
+
 test("interrupted preparation survives remount and recovers without another paid POST", async (t) => {
   t.after(cleanup);
   localStorage.clear();
@@ -489,10 +656,10 @@ test("interrupted preparation survives remount and recovers without another paid
     />,
   );
   fireEvent.click(
-    ui.getByRole("button", { name: "Upload a brief or paste text" }),
+    ui.getByRole("button", { name: "Upload files or paste text" }),
   );
   await waitFor(() => assert(ui.getByText(/12 credits \(\$0.15\)/)));
-  fireEvent.change(ui.getByLabelText(/Or, paste the PDF text/), {
+  fireEvent.change(ui.getByLabelText(/Paste any project notes/), {
     target: { value: "Capture the lobby" },
   });
   fireEvent.click(
@@ -537,7 +704,8 @@ test("unreadable PDF and failed preparation keep existing fields and return to a
       draftKey="draft"
       fields={fields}
       onUse={() => uses++}
-      readFile={async () => {
+      readFile={async (file) => {
+        if (file.name === "readable.txt") return { text: "Capture the lobby." };
         throw new Error("Page 1 has no readable text");
       }}
       request={async (route) =>
@@ -546,17 +714,26 @@ test("unreadable PDF and failed preparation keep existing fields and return to a
     />,
   );
   fireEvent.click(
-    ui.getByRole("button", { name: "Upload a brief or paste text" }),
+    ui.getByRole("button", { name: "Upload files or paste text" }),
   );
   await waitFor(() => assert(ui.getByText(/12 credits \(\$0.15\)/)));
-  const input = ui.getByLabelText(/Or, paste the PDF text/);
+  const input = ui.getByLabelText(/Paste any project notes/);
   fireEvent.change(input, { target: { value: "Keep this pasted source" } });
-  fireEvent.change(ui.getByLabelText("Choose brief PDF"), {
-    target: { files: [{ name: "scan.pdf" }] },
+  fireEvent.change(ui.getByLabelText("Add brief files"), {
+    target: {
+      files: [
+        new File(["Scope"], "readable.txt"),
+        new File(["PDF"], "scan.pdf"),
+      ],
+    },
   });
   await waitFor(() =>
-    assert(ui.getByRole("alert").textContent.includes("no readable text")),
+    assert.match(
+      ui.getByRole("alert").textContent,
+      /scan.pdf.*no readable text/,
+    ),
   );
+  assert.equal(ui.queryByRole("list", { name: "Brief files" }), null);
   assert.equal(input.value, "Keep this pasted source");
   fireEvent.click(
     ui.getByRole("button", { name: "Preview what OpenAI will receive" }),
@@ -618,10 +795,10 @@ test("blocked device storage prevents a paid request; failed draft import keeps 
     />,
   );
   fireEvent.click(
-    ui.getByRole("button", { name: "Upload a brief or paste text" }),
+    ui.getByRole("button", { name: "Upload files or paste text" }),
   );
   await waitFor(() => assert(ui.getByText(/12 credits \(\$0.15\)/)));
-  fireEvent.change(ui.getByLabelText(/Or, paste the PDF text/), {
+  fireEvent.change(ui.getByLabelText(/Paste any project notes/), {
     target: { value: "Capture the lobby" },
   });
   const original = dom.window.Storage.prototype.setItem;

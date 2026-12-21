@@ -1,6 +1,24 @@
-export async function readBrief(file) {
-  if (!file || !file.size || file.size > 5 * 1024 * 1024)
-    throw new Error("Choose a text or readable PDF brief up to 5 MB.");
+import { BRIEF_LIMITS } from "./brief-import-contract.js";
+
+const MB = 1024 * 1024;
+export const BRIEF_FILE_LIMITS = {
+  count: 5,
+  fileMB: 5,
+  totalMB: 15,
+  pages: 20,
+  editableCharacters: 30_000,
+};
+
+export async function readBrief(
+  file,
+  { maxCharacters = BRIEF_LIMITS.characters } = {},
+) {
+  if (!file || !file.size || file.size > BRIEF_FILE_LIMITS.fileMB * MB)
+    throw new Error("Choose a non-empty text or readable PDF file up to 5 MB.");
+  const tooLong = () =>
+    new Error(
+      `This file has more than ${maxCharacters.toLocaleString()} characters. Paste the relevant passages instead.`,
+    );
   let text;
   if (/\.txt$/i.test(file.name) || file.type === "text/plain")
     text = await file.text();
@@ -20,7 +38,7 @@ export async function readBrief(file) {
     });
     try {
       const pdf = await task.promise;
-      if (pdf.numPages > 20)
+      if (pdf.numPages > BRIEF_FILE_LIMITS.pages)
         throw new Error(
           "Choose up to 20 pages, or paste only the requested work from this brief.",
         );
@@ -52,10 +70,7 @@ export async function readBrief(file) {
             `Page ${i} has no readable text. Paste its relevant work requests; image-only pages are not read automatically.`,
           );
         pages.push(`[Page ${i}]\n${lines.join("\n")}`);
-        if (pages.join("\n\n").length > 6000)
-          throw new Error(
-            "This brief is too long for one review. Paste its work requests in smaller sections.",
-          );
+        if (pages.join("\n\n").length > maxCharacters) throw tooLong();
         page.cleanup();
       }
       text = pages.join("\n\n");
@@ -73,14 +88,28 @@ export async function readBrief(file) {
       await task.destroy();
     }
   } else throw new Error("Choose a .txt or .pdf brief, or paste its wording.");
-  if (text.length > 6000)
-    throw new Error(
-      "Use up to 6,000 characters at a time. The original file has not been changed.",
-    );
+  if (text.length > maxCharacters) throw tooLong();
   return {
     text,
     sourceName: file.name.slice(0, 200),
     suggestions: [],
     reviewed: false,
   };
+}
+
+export function checkBriefFileSelection(selected, documents) {
+  const { count, fileMB, totalMB } = BRIEF_FILE_LIMITS;
+  if (documents.length + selected.length > count)
+    throw new Error(`Choose up to ${count} files total.`);
+  for (const file of selected) {
+    if (!file.size) throw new Error(`${file.name} is empty.`);
+    if (file.size > fileMB * MB)
+      throw new Error(`${file.name} exceeds ${fileMB} MB.`);
+  }
+  const bytes = [...documents, ...selected].reduce(
+    (total, file) => total + file.size,
+    0,
+  );
+  if (bytes > totalMB * MB)
+    throw new Error(`Choose files totaling ${totalMB} MB or less.`);
 }
