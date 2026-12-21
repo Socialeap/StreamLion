@@ -1,7 +1,11 @@
 import { useState } from "react";
 import { FileUp } from "lucide-react";
 import { PROJECT_FIELDS } from "./project-schema.js";
-import { readBrief } from "./read-brief.js";
+import {
+  BRIEF_FILE_LIMITS,
+  checkBriefFileSelection,
+  readBrief,
+} from "./read-brief.js";
 import { creditLabel } from "./managed-ai.js";
 import { BRIEF_LIMITS } from "./brief-import-contract.js";
 import { filterBrief } from "./brief-privacy.js";
@@ -33,6 +37,16 @@ const dollars = (micros) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
     micros / 1000000,
   );
+const characterLimit = BRIEF_LIMITS.characters.toLocaleString();
+
+function briefText(documents, pastedText) {
+  if (!documents.length) return pastedText;
+  const sections = documents.flatMap(({ text }, index) =>
+    text.trim() ? [`[Document ${index + 1}]\n${text.trim()}`] : [],
+  );
+  if (pastedText.trim()) sections.push(`[Pasted notes]\n${pastedText.trim()}`);
+  return sections.join("\n\n");
+}
 
 export default function BriefImporter({
   draftKey,
@@ -44,8 +58,9 @@ export default function BriefImporter({
 }) {
   const [open, setOpen] = useState(false),
     [config, setConfig] = useState(null);
-  const [text, setText] = useState(""),
-    [sourceName, setSourceName] = useState("Pasted text");
+  const [pastedText, setPastedText] = useState("");
+  const [documents, setDocuments] = useState([]);
+  const [fileError, setFileError] = useState("");
   const [pending, setPending] = useState(() => readPendingBrief(draftKey));
   const [result, setResult] = useState(null),
     [busy, setBusy] = useState(false),
@@ -56,6 +71,26 @@ export default function BriefImporter({
   const [phrase, setPhrase] = useState("");
   const working = busy || disabled;
   const locked = working || !!pending;
+  const text = briefText(documents, pastedText);
+  const overLimit = text.length > BRIEF_LIMITS.characters;
+  const canPreview = !!text.trim() && !overLimit;
+
+  function invalidatePreview() {
+    setPreview(null);
+    setNotice("");
+  }
+
+  function previewBrief(source) {
+    try {
+      setPreview(filterBrief(source, fields, privatePhrases));
+      setError("");
+      return true;
+    } catch (e) {
+      setPreview(null);
+      setError(e.message);
+      return false;
+    }
+  }
 
   function acceptResult(data) {
     if (data.state === "complete") {
@@ -94,27 +129,45 @@ export default function BriefImporter({
       setBusy(false);
     }
   }
-  async function chooseFile(event) {
-    const input = event.target,
-      file = input.files?.[0];
-    if (!file) return;
+  async function chooseFiles(event) {
+    const input = event.currentTarget;
+    const selected = Array.from(input.files || []);
+    input.value = "";
+    if (locked || !selected.length) return;
     setBusy(true);
     setError("");
-    setNotice("");
-    setPreview(null);
+    setFileError("");
+    invalidatePreview();
     try {
-      const value = await readFile(file);
-      setText(value.text);
-      setSourceName(value.sourceName);
-      setPrivatePhrases([]);
-      setPreview(filterBrief(value.text, fields));
-      setNotice(
-        "Review the privacy preview below, then select Prepare my project.",
-      );
+      checkBriefFileSelection(selected, documents);
+      const added = [];
+      for (const file of selected) {
+        try {
+          // Read one file at a time so only one PDF worker is active on the device.
+          const { text } = await readFile(file, {
+            maxCharacters: BRIEF_FILE_LIMITS.editableCharacters,
+          });
+          if (!text.trim()) throw new Error("This file has no readable text.");
+          added.push({
+            id: crypto.randomUUID(),
+            name: file.name.slice(0, 200),
+            size: file.size,
+            text,
+          });
+        } catch (e) {
+          throw new Error(`${file.name.slice(0, 200)}: ${e.message}`);
+        }
+      }
+      const nextDocuments = [...documents, ...added];
+      setDocuments(nextDocuments);
+      const combined = briefText(nextDocuments, pastedText);
+      if (combined.length <= BRIEF_LIMITS.characters && previewBrief(combined))
+        setNotice(
+          "Review the privacy preview below, then select Prepare my project.",
+        );
     } catch (e) {
-      setError(e.message);
+      setFileError(`${e.message} No new files were added.`);
     } finally {
-      input.value = "";
       setBusy(false);
     }
   }
@@ -130,9 +183,9 @@ export default function BriefImporter({
         throw new Error(
           "Check availability and recover any pending brief first.",
         );
-      if (!text.trim() || text.length > BRIEF_LIMITS.characters)
+      if (!canPreview)
         throw new Error(
-          "Paste up to 6,000 characters, or choose a shorter PDF.",
+          `Include up to ${characterLimit} characters of project details across your files and notes.`,
         );
       if (!preview) throw new Error("Review what OpenAI will receive first.");
       marker = { requestId: crypto.randomUUID(), scope: config.scope };
@@ -191,7 +244,9 @@ export default function BriefImporter({
       forgetPendingBrief(draftKey);
       setPending(null);
       setResult(null);
-      setText("");
+      setPastedText("");
+      setDocuments([]);
+      setFileError("");
       setPreview(null);
       setPrivatePhrases([]);
     } catch (e) {
@@ -211,8 +266,8 @@ export default function BriefImporter({
       <FileUp size={28} aria-hidden="true" />
       <h3>Prepare my project here</h3>
       <p>
-        Upload a readable PDF or paste your project messages. StreamLion
-        prepares the details for you to review, using credits.
+        Add project documents and paste any supporting messages. StreamLion uses
+        credits to prepare one draft for you to review.
       </p>
       <button
         type="button"
@@ -228,24 +283,79 @@ export default function BriefImporter({
           ? "Hide brief preparation"
           : pending
             ? "Recover prepared brief"
-            : "Upload a brief or paste text"}
+            : "Upload files or paste text"}
       </button>
       {open && (
         <div className="brief-import" id="native-brief-input">
           <label className="file-label">
-            Choose brief PDF
+            Add brief files
             <input
               type="file"
-              accept=".pdf,application/pdf"
+              accept=".pdf,application/pdf,.txt,text/plain"
+              multiple
+              aria-describedby="native-brief-file-limits"
               disabled={locked}
-              onChange={chooseFile}
+              onChange={chooseFiles}
             />
           </label>
-          <p className="hint">
-            Up to 5 MB, 20 pages and 6,000 characters of readable text. Scanned
-            or image-only pages are not supported here; paste their text or
-            enter the project details yourself.
+          <p id="native-brief-file-limits" className="hint">
+            Choose up to {BRIEF_FILE_LIMITS.count} PDFs or text files (.txt),{" "}
+            {BRIEF_FILE_LIMITS.fileMB} MB each and {BRIEF_FILE_LIMITS.totalMB}{" "}
+            MB total. PDFs can have up to {BRIEF_FILE_LIMITS.pages} pages each
+            with selectable text. For scans, paste the relevant text below.
           </p>
+          {fileError && (
+            <p role="alert" className="error brief-file-error">
+              {fileError}
+            </p>
+          )}
+          {documents.length > 0 && (
+            <ul className="brief-documents" aria-label="Brief files">
+              {documents.map((document, index) => (
+                <li key={document.id}>
+                  <details>
+                    <summary>
+                      Document {index + 1} · {document.name}
+                    </summary>
+                    <label>
+                      Text from {document.name}
+                      <textarea
+                        rows={5}
+                        value={document.text}
+                        maxLength={BRIEF_FILE_LIMITS.editableCharacters}
+                        disabled={locked}
+                        onChange={(event) => {
+                          const text = event.target.value;
+                          setDocuments(
+                            documents.map((item) =>
+                              item.id === document.id
+                                ? { ...item, text }
+                                : item,
+                            ),
+                          );
+                          invalidatePreview();
+                        }}
+                      />
+                    </label>
+                  </details>
+                  <button
+                    type="button"
+                    disabled={locked}
+                    aria-label={`Remove ${document.name} (Document ${index + 1})`}
+                    onClick={() => {
+                      setDocuments(
+                        documents.filter((item) => item.id !== document.id),
+                      );
+                      setFileError("");
+                      invalidatePreview();
+                    }}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <details className="brief-pdf-tips">
             <summary>Easy ways to turn emails or messages into a PDF</summary>
             <ul>
@@ -271,29 +381,34 @@ export default function BriefImporter({
             </p>
           </details>
           <label htmlFor="native-brief-text">
-            Or, paste the PDF text, email thread or messages here:
+            Paste any project notes, email threads or messages
           </label>
           <textarea
             id="native-brief-text"
             rows={6}
-            value={text}
+            value={pastedText}
             disabled={locked}
             onChange={(event) => {
-              setText(event.target.value);
-              setSourceName("Pasted text");
-              setPreview(null);
+              setPastedText(event.target.value);
+              invalidatePreview();
             }}
-            aria-describedby="native-brief-privacy"
+            aria-describedby="native-brief-text-limit native-brief-privacy"
           />
-          <p className="hint">
-            {text.length.toLocaleString()} / 6,000 characters · {sourceName}
+          <p
+            id="native-brief-text-limit"
+            className={overLimit ? "error" : "hint"}
+          >
+            {text.length.toLocaleString()} / {characterLimit} characters across
+            all files and notes.{" "}
+            {overLimit &&
+              "Open a file above to trim its text, or shorten your notes before previewing."}
           </p>
           <p id="native-brief-privacy" className="hint">
-            Turn your messages into a clear project brief. StreamLion filters
-            detected names, contact details and addresses on your device, and
-            leaves out detected passwords and access codes. Review the preview
-            and hide anything else before sending text to OpenAI. Your original
-            PDF stays on your device. Review{" "}
+            StreamLion filters detected names, contact details and addresses on
+            your device, and leaves out detected passwords and access codes.
+            Review the preview and hide anything else before sending text to
+            OpenAI. The original files stay on your device. The preview labels
+            sources by document number. Review{" "}
             <a
               href="/api/privacy#brief-preparation"
               target="_blank"
@@ -348,7 +463,7 @@ export default function BriefImporter({
                 onClick={() => {
                   setPrivatePhrases([...privatePhrases, phrase.trim()]);
                   setPhrase("");
-                  setPreview(null);
+                  invalidatePreview();
                 }}
               >
                 Add to hidden details
@@ -361,7 +476,7 @@ export default function BriefImporter({
                     disabled={locked}
                     onClick={() => {
                       setPrivatePhrases([]);
-                      setPreview(null);
+                      invalidatePreview();
                     }}
                   >
                     Clear extra hidden phrases
@@ -370,20 +485,8 @@ export default function BriefImporter({
               )}
               <button
                 type="button"
-                disabled={
-                  locked ||
-                  !text.trim() ||
-                  text.length > BRIEF_LIMITS.characters
-                }
-                onClick={() => {
-                  try {
-                    setPreview(filterBrief(text, fields, privatePhrases));
-                    setError("");
-                  } catch (e) {
-                    setPreview(null);
-                    setError(e.message);
-                  }
-                }}
+                disabled={locked || !canPreview}
+                onClick={() => previewBrief(text)}
               >
                 Preview what OpenAI will receive
               </button>
@@ -479,9 +582,8 @@ export default function BriefImporter({
                     working ||
                     !config?.enabled ||
                     !config.canPrepare ||
-                    !text.trim() ||
-                    !preview ||
-                    text.length > BRIEF_LIMITS.characters
+                    !canPreview ||
+                    !preview
                   }
                   onClick={prepare}
                 >
@@ -520,8 +622,8 @@ export default function BriefImporter({
               )}
               <p>
                 Check names, measurements, dates and payment terms against the
-                original. Existing details are kept; only empty fields will be
-                filled. You can edit everything in the next steps.
+                original sources. Existing details are kept; only empty fields
+                will be filled. You can edit everything in the next steps.
               </p>
               <dl>
                 {rows.map((field) => (

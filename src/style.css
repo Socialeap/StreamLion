@@ -92,6 +92,12 @@
 .intake-choices .brief-import p { min-height: 0; margin: 0; }
 .brief-import label { margin: 0; }
 .brief-import input[type="file"] { width: 100%; max-width: 100%; min-width: 0; }
+.brief-documents { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; min-width: 0; }
+.brief-documents li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.brief-documents summary { min-height: 44px; align-content: center; cursor: pointer; }
+.brief-documents button { min-height: 44px; }
+.brief-documents label { display: grid; gap: 6px; }
+.brief-documents li, .brief-file-error { overflow-wrap: anywhere; }
 .native-brief-card { grid-column: 1 / -1; min-width: 0; }
 .intake-choices .native-brief-card p { min-height: 0; }
 .native-brief-card textarea { width: 100%; min-width: 0; box-sizing: border-box; }
