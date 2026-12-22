@@ -586,7 +586,7 @@ test("file limits reject the selection before reading and preserve previously ad
   assert.deepEqual(reads, ["keep.pdf"]);
 });
 
-test("trim extracted text to fit the combined limit and refresh the preview after an edit", async (t) => {
+test("two files can use all 10,000 characters after trimming and refreshing the preview", async (t) => {
   t.after(cleanup);
   localStorage.clear();
   const ui = render(
@@ -604,7 +604,7 @@ test("trim extracted text to fit the combined limit and refresh the preview afte
   fireEvent.change(ui.getByLabelText("Add brief files"), {
     target: {
       files: [
-        new File(["x".repeat(6001)], "notes.txt"),
+        new File(["x".repeat(10001)], "notes.txt"),
         new File(["Capture the lobby."], "scope.txt"),
       ],
     },
@@ -618,9 +618,14 @@ test("trim extracted text to fit the combined limit and refresh the preview afte
   assert(prepare.disabled);
   fireEvent.click(ui.getByText("Document 1 · notes.txt"));
   const source = ui.getByLabelText("Text from notes.txt");
-  assert.equal(source.value.length, 6001);
-  fireEvent.change(source, { target: { value: "Start at the side door." } });
+  assert.equal(source.value.length, 10001);
+  const notes = "Start at the side door.";
+  const markers = "[Document 1]\n\n\n[Document 2]\nCapture the lobby.";
+  fireEvent.change(source, {
+    target: { value: notes.padEnd(10000 - markers.length, "x") },
+  });
   fireEvent.click(review);
+  assert.equal(ui.getByLabelText("Text for OpenAI").value.length, 10000);
   assert.match(
     ui.getByLabelText("Text for OpenAI").value,
     /side door[\s\S]*lobby/,

@@ -1,5 +1,3 @@
-import { BRIEF_LIMITS } from "./brief-import-contract.js";
-
 const MB = 1024 * 1024;
 export const BRIEF_FILE_LIMITS = {
   count: 5,
@@ -9,10 +7,8 @@ export const BRIEF_FILE_LIMITS = {
   editableCharacters: 30_000,
 };
 
-export async function readBrief(
-  file,
-  { maxCharacters = BRIEF_LIMITS.characters } = {},
-) {
+// Project intake opts into editable extracts. The work checklist uses this default.
+export async function readBrief(file, { maxCharacters = 6_000 } = {}) {
   if (!file || !file.size || file.size > BRIEF_FILE_LIMITS.fileMB * MB)
     throw new Error("Choose a non-empty text or readable PDF file up to 5 MB.");
   const tooLong = () =>
