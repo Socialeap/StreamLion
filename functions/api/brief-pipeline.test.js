@@ -242,7 +242,7 @@ test("generation and independent source review restore private references only a
   assert.equal(result.fields.requesterEmail, "jane@example.test");
 });
 
-test("a finding triggers exactly one full correction and a final check against the original source", async () => {
+test("a finding triggers exactly one targeted correction and a final check against the original source", async () => {
   const input = filterBrief("Photos of stage\nMeasure entrance width.");
   const candidates = [
     intakeFor({ title: "Capture", deliverables: "Photos of stage" }),
@@ -276,6 +276,100 @@ test("a finding triggers exactly one full correction and a final check against t
     input.text,
   );
   assert.match(result.fields.deliverables, /entrance width/);
+});
+
+test("correction preserves unchallenged notes while restoring source attribution, rationale and delivery alternatives", async () => {
+  const input = filterBrief(
+    "[Document 1]\nScope template: ParentCo stores. With Pro 3, skip mirror marking because exterior scanning is required. Upload to the Studio account.\n\n" +
+      "[Pasted notes]\nThis is a LocalCo site. ParentCo owns LocalCo and the template applies to this job. You may also transfer directly to the production coordinator. Confirmed December 27, 2026 at 8:00 AM. Fee: $200 + $75 travel ($275 total).",
+  );
+  const appointmentAndFee =
+    "Confirmed December 27, 2026 at 8:00 AM. Quoted fee: $200 + $75 travel ($275 total).";
+  const initial = intakeFor({
+    title: "LocalCo site scan",
+    scope: "LocalCo scope. With Pro 3, skip mirror marking.",
+    deliverables: "Upload to the Studio account.",
+    notes: appointmentAndFee,
+  });
+  const corrected = intakeFor({
+    title: "ParentCo site scan",
+    scope:
+      "ParentCo store scope applies to its LocalCo site. With Pro 3, skip mirror marking because exterior scanning is required.",
+    deliverables:
+      "Upload to the Studio account or transfer directly to the production coordinator.",
+  });
+  const findings = {
+    issues: [
+      {
+        ...issue(
+          "brief_error",
+          "Retain the original ParentCo scope attribution",
+        ),
+        field: "scope",
+      },
+      {
+        ...issue(
+          "brief_error",
+          "Retain the reason for skipping mirror marking with Pro 3",
+        ),
+        field: "scope",
+      },
+      issue("brief_error", "Include the transfer alternative"),
+      {
+        ...issue("source_gap", "Confirm time zone for the stated appointment"),
+        field: "timeZone",
+        evidencePassage: 0,
+      },
+      {
+        ...issue("source_gap", "Confirm currency for the quoted amount"),
+        field: "currency",
+        evidencePassage: 0,
+      },
+    ],
+  };
+  let calls = 0;
+  const result = await extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    input,
+    async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const content = JSON.parse(body.input[0].content);
+      switch (++calls) {
+        case 1:
+          assert.match(body.instructions, /authorized alternatives/);
+          return response(initial);
+        case 2:
+          assert.match(
+            body.instructions,
+            /trigger, action or exception.*reason/,
+          );
+          return response(findings);
+        case 3:
+          assert.ok(content.fieldsToCorrect.includes("scope"));
+          assert.ok(content.fieldsToCorrect.includes("deliverables"));
+          assert.ok(!content.fieldsToCorrect.includes("title"));
+          assert.ok(!content.fieldsToCorrect.includes("notes"));
+          assert.equal(content.findings.issues.length, 5);
+          return response(corrected);
+        default:
+          assert.equal(content.briefPassages.join(""), input.text);
+          assert.equal(content.candidate.fields.title, initial.fields.title);
+          assert.equal(content.candidate.fields.notes, appointmentAndFee);
+          assert.equal(content.candidate.fields.scope, corrected.fields.scope);
+          assert.equal(
+            content.candidate.fields.deliverables,
+            corrected.fields.deliverables,
+          );
+          return response({ issues: [] });
+      }
+    },
+  );
+  assert.equal(calls, 4);
+  assert.equal(result.fields.notes, appointmentAndFee);
+  assert.equal(result.fields.startLocal, "");
+  assert.equal(result.fields.offeredFee, "");
+  assert.match(result.fields.unresolved, /Confirm time zone/);
+  assert.match(result.fields.unresolved, /Confirm currency/);
 });
 
 test("source conflicts remain confirmation items; uncorrected generation defects cannot create endless paid loops", async () => {
