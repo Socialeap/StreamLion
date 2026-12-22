@@ -71,7 +71,49 @@ function classify(input, project = false) {
 }
 
 export const briefGoodwillPreflight = (input) => classify(input);
-export const projectBeforeBriefGoodwill = (input) => classify(input, true);
+export function projectBeforeBriefGoodwill(input) {
+  const projected = classify(input, true);
+  const name = "streamlion_brief_jobs_v1";
+  const actual = projected.schema.find((row) => row.name === name);
+  if (!/\bfailure_receipt\b/i.test(actual?.sql ?? "")) return projected;
+
+  const db = new DatabaseSync(":memory:");
+  try {
+    const read = () =>
+      db
+        .prepare("SELECT name,type,sql FROM sqlite_master WHERE name=?")
+        .get(name);
+    db.exec(
+      readFileSync(
+        new URL("../migrations/0016_brief_import.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    const before = read();
+    db.exec(
+      readFileSync(
+        new URL(
+          "../migrations/0032_brief_failure_receipts.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    const after = read();
+    if (
+      projected.schema.filter((row) => row.name === name).length !== 1 ||
+      actual.type !== after.type ||
+      normalized(actual.sql) !== normalized(after.sql)
+    )
+      throw Error("Partial/altered brief failure receipt schema; STOP.");
+    return {
+      ...projected,
+      schema: projected.schema.map((row) => (row.name === name ? before : row)),
+    };
+  } finally {
+    db.close();
+  }
+}
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {

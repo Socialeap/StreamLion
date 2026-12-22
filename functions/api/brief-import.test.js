@@ -8,7 +8,10 @@ import { filterBrief } from "../../src/brief-privacy.js";
 import { intakeFor } from "../../src/project-schema.js";
 import { BRIEF_LIMITS, BRIEF_MODEL } from "../../src/brief-import-contract.js";
 import { purgeBriefState } from "../../ops/session-cleanup.js";
-import { briefGoodwillPreflight } from "../../scripts/preflight-brief-goodwill.mjs";
+import {
+  briefGoodwillPreflight,
+  projectBeforeBriefGoodwill,
+} from "../../scripts/preflight-brief-goodwill.mjs";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const otherId = "22222222-2222-4222-8222-222222222222";
@@ -1724,4 +1727,23 @@ test("a persistent content finding is shown only on the signed-in refunded respo
     /final check still found errors after correction/,
   );
   assert.equal(calls, 4);
+});
+
+test("legacy projection accepts the exact failure receipt schema and rejects altered constraints", async (t) => {
+  const f = await fixture(t);
+  const schema = f.sql
+    .prepare("SELECT name,type,sql FROM sqlite_master WHERE sql IS NOT NULL")
+    .all();
+  const job = schema.find((row) => row.name === "streamlion_brief_jobs_v1");
+  assert.match(job.sql, /failure_receipt/);
+  const projected = projectBeforeBriefGoodwill({ schema });
+  assert.doesNotMatch(
+    projected.schema.find((row) => row.name === job.name).sql,
+    /failure_receipt/,
+  );
+  job.sql = job.sql.replace("BETWEEN 1 AND 256", "BETWEEN 1 AND 512");
+  assert.throws(
+    () => projectBeforeBriefGoodwill({ schema }),
+    /altered brief failure receipt/,
+  );
 });
