@@ -1434,6 +1434,79 @@ test("a 10,000-character multilingual brief reaches preparation and review intac
   assert.equal(providerCalls.length, 2);
 });
 
+test("a brief with a confirmed time and quoted fee but missing time zone and currency completes and is recoverable", async (t) => {
+  const f = await fixture(t);
+  f.activate();
+  const input = {
+    ...(await f.input()),
+    ...filterBrief(
+      "[Document 1]\nScan the store interior and exterior. Deliver within 24 hours.\n\n" +
+        "[Pasted notes]\nConfirmed appointment December 27, 2026 at 8:00 AM. Quoted fee is $200 plus $75 travel ($275 total).",
+    ),
+  };
+  // Mock valid individual field values in the incomplete combination that the
+  // provider schema can return even though the saved-project schema forbids it.
+  const incomplete = intakeFor({
+    title: "Store scan",
+    scope: "Scan the store interior and exterior.",
+    deliveryDeadline: "Within 24 hours.",
+    appointmentStatus: "confirmed",
+    notes: "Quoted $200 plus $75 travel.",
+  });
+  incomplete.fields.startLocal = "2026-12-27T08:00";
+  incomplete.fields.offeredFee = "275";
+  let calls = 0;
+  const mockProvider = async (_url, options) => {
+    const data = JSON.parse(options.body);
+    calls++;
+    if (data.text.format.name !== "streamlion_brief_review")
+      return output(incomplete);
+    const { candidate } = JSON.parse(data.input[0].content);
+    assert.equal(candidate.fields.startLocal, "");
+    assert.equal(candidate.fields.offeredFee, "");
+    assert.equal(candidate.fields.appointmentStatus, "");
+    assert.match(candidate.fields.notes, /2026-12-27T08:00/);
+    assert.match(candidate.fields.notes, /Offered fee: 275/);
+    assert.match(candidate.fields.notes, /Appointment status: confirmed/);
+    return output({
+      issues:
+        calls === 2
+          ? [
+              {
+                kind: "source_gap",
+                field: "timeZone",
+                message: "The appointment time is stated without a time zone.",
+                evidencePassage: 0,
+              },
+              {
+                kind: "source_gap",
+                field: "currency",
+                message: "The quoted amount is stated without a currency code.",
+                evidencePassage: 0,
+              },
+            ]
+          : [],
+    });
+  };
+  const result = await (
+    await f.call("prepare", input, { fetcher: mockProvider })
+  ).json();
+  assert.equal(result.state, "complete", result.error);
+  assert.equal(result.project.fields.timeZone, "");
+  assert.equal(result.project.fields.currency, "");
+  assert.match(result.project.fields.notes, /2026-12-27T08:00/);
+  assert.match(result.project.fields.notes, /Offered fee: 275/);
+  assert.match(result.project.fields.unresolved, /confirm the time zone/i);
+  assert.match(result.project.fields.unresolved, /confirm the currency/i);
+  assert.equal(result.project.fields.deliveryDeadline, "Within 24 hours.");
+  assert.deepEqual(
+    (await (await f.call("result?id=" + id)).json()).project,
+    result.project,
+  );
+  assert.equal(f.balance(), 900000);
+  assert.equal(calls, 4);
+});
+
 test("completed preparation charges once, stores only encrypted results, and recovers after response loss or pause", async (t) => {
   const f = await fixture(t);
   f.activate();

@@ -215,9 +215,10 @@ export const PROJECT_FIELDS = [
 export const GROUPS = [...new Set(PROJECT_FIELDS.map((f) => f.group))];
 export const FIELD_KEYS = PROJECT_FIELDS.map((f) => f.key);
 export class ProjectFieldValidationError extends Error {
-  constructor(message) {
+  constructor(message, code) {
     super(message);
     this.name = "ProjectFieldValidationError";
+    if (code) this.code = code;
   }
 }
 export function validateFields(input, { requireTitle = true } = {}) {
@@ -298,6 +299,7 @@ export function validateFields(input, { requireTitle = true } = {}) {
   )
     throw new ProjectFieldValidationError(
       "Specify the currency for monetary amounts.",
+      "missing_currency",
     );
   if (result.timeZone) {
     try {
@@ -309,6 +311,7 @@ export function validateFields(input, { requireTitle = true } = {}) {
   if ((result.startLocal || result.endLocal) && !result.timeZone)
     throw new ProjectFieldValidationError(
       "A scheduled time needs an explicit time zone.",
+      "missing_time_zone",
     );
   if (
     result.endLocal &&
