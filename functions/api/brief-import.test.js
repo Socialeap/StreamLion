@@ -1341,7 +1341,7 @@ test("auth, same-origin, license, quote and scope failures preserve credits and 
     { priceMicros: 50000 },
     { scope: "wrong" },
     { quoteKey: "old" },
-    { text: "x".repeat(6001) },
+    { text: "x".repeat(10001) },
     { requestId: "invalid" },
     { sourceName: "bad\nname" },
   ])
@@ -1350,13 +1350,44 @@ test("auth, same-origin, license, quote and scope failures preserve credits and 
         (await f.call("prepare", { ...value, ...changed })).status,
       ),
     );
-  assert.equal((await f.call("prepare", "x".repeat(30001))).status, 413);
+  assert.equal(
+    (await f.call("prepare", "x".repeat(BRIEF_LIMITS.requestBytes + 1))).status,
+    413,
+  );
   f.sql.exec(
     "UPDATE streamlion_purchases_v1 SET status='refunded' WHERE google_subject='a'",
   );
   assert.equal((await f.call("prepare", value)).status, 402);
   assert.equal(f.calls(), 0);
   assert.equal(f.balance(), 1000000); // Existing purchase revocation clears its promotional balance.
+});
+
+test("a 10,000-character multilingual brief reaches preparation and review intact", async (t) => {
+  const f = await fixture(t);
+  f.activate();
+  const quote = await (await f.call()).json();
+  assert.equal(quote.maxCharacters, 10000);
+  const tail = "\n[Document 2]\nDeliver labeled floor plans.";
+  const text = "界".repeat(10000 - tail.length) + tail;
+  const input = { ...(await f.input()), ...filterBrief(text) };
+  assert.ok(Buffer.byteLength(JSON.stringify(input)) > 30000);
+  const providerCalls = [];
+  const response = await f.call("prepare", input, {
+    fetcher: async (_url, options) => {
+      const data = JSON.parse(options.body);
+      const evidence = JSON.parse(data.input[0].content);
+      providerCalls.push(data.text.format.name);
+      if (data.text.format.name === "streamlion_brief_review") {
+        assert.equal(evidence.briefPassages.join(""), text);
+        return output({ issues: [] });
+      }
+      assert.equal(evidence.brief, text);
+      return output();
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).state, "complete");
+  assert.equal(providerCalls.length, 2);
 });
 
 test("completed preparation charges once, stores only encrypted results, and recovers after response loss or pause", async (t) => {

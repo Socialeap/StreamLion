@@ -15,6 +15,7 @@ import { briefQALimits } from "./brief-qa-replacement.js";
 import { BriefFailure, briefFailure } from "./brief-failure.js";
 import { BRIEF_LIMITS, BRIEF_MODEL } from "../src/brief-import-contract.js";
 
+const characterLimit = BRIEF_LIMITS.characters.toLocaleString("en-US");
 const reply = (data, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
@@ -296,7 +297,7 @@ export async function handleBriefImport(
       input = JSON.parse(await boundedText(request, BRIEF_LIMITS.requestBytes));
     } catch (error) {
       return reply(
-        { error: "Use a brief of up to 6,000 characters." },
+        { error: `Use a brief of up to ${characterLimit} characters.` },
         error.status || 400,
       );
     }
@@ -304,13 +305,15 @@ export async function handleBriefImport(
       !idOK(input.requestId) ||
       typeof input.text !== "string" ||
       !input.text.trim() ||
-      input.text.length > 16000 ||
+      input.text.length > BRIEF_LIMITS.filteredCharacters ||
       typeof input.sourceName !== "string" ||
       input.sourceName.length > 200 ||
       /[\x00-\x1f\x7f]/.test(input.sourceName)
     )
       return reply(
-        { error: "Choose a readable PDF or paste up to 6,000 characters." },
+        {
+          error: `Use up to ${characterLimit} characters across files and notes.`,
+        },
         400,
       );
     try {

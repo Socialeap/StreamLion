@@ -262,7 +262,8 @@ export async function preparePrivateBrief(
   reserveMicros = 100000,
   authorize = async () => {},
 ) {
-  if (input?.text?.length > 16000) throw new BriefFailure("request_size");
+  if (input?.text?.length > BRIEF_LIMITS.filteredCharacters)
+    throw new BriefFailure("request_size");
   validatePrivateBrief(input);
   if (
     reserveMicros < BRIEF_MAX_COST_MICROS ||

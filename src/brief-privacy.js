@@ -1,21 +1,23 @@
 import { filterPrivateTexts, privatePatterns } from "./privacy-filter.js";
+import { BRIEF_LIMITS } from "./brief-import-contract.js";
 // Runs without an AI service. Detection assists review; it is not proof of anonymity.
 const reference = /SLP_\d+_/g;
 const [secret, email, phone, url, address] = privatePatterns;
+const characterLimit = BRIEF_LIMITS.characters.toLocaleString("en-US");
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function filterBrief(source, fields = {}, extra = []) {
   if (
     typeof source !== "string" ||
-    source.length > 6000 ||
+    source.length > BRIEF_LIMITS.characters ||
     /SLP_/i.test(source)
   )
     throw new Error(
-      "Use up to 6,000 characters without reserved SLP_ references.",
+      `Use up to ${characterLimit} characters without reserved SLP_ references.`,
     );
   const filtered = filterPrivateTexts([source], {
     fields,
     extra,
-    maxChars: 6000,
+    maxChars: BRIEF_LIMITS.characters,
   });
   const value = {
     text: filtered.texts[0],
@@ -51,7 +53,7 @@ export function validatePrivateBrief(input) {
     privacy.entries.length > 100 ||
     typeof input.text !== "string" ||
     !input.text.trim() ||
-    input.text.length > 16000 ||
+    input.text.length > BRIEF_LIMITS.filteredCharacters ||
     input.sourceName !== "Project brief" ||
     JSON.stringify(privacy).length > 18000
   )
@@ -85,9 +87,9 @@ export function validatePrivateBrief(input) {
     reference,
     (token) => privacy.entries.find((e) => e.token === token).value,
   ).length;
-  if (restoredLength > 6000)
+  if (restoredLength > BRIEF_LIMITS.characters)
     throw new Error(
-      "Use up to 6,000 characters before hiding private details.",
+      `Use up to ${characterLimit} characters before hiding private details.`,
     );
   if (
     /SLP_/i.test(withoutTokens) ||

@@ -6,8 +6,9 @@ import {
 } from "./project-schema.js";
 
 export const BRIEF_LIMITS = {
-  characters: 6000,
-  requestBytes: 30000,
+  characters: 10_000,
+  filteredCharacters: 16_000,
+  requestBytes: 64 * 1024,
   responseBytes: 48000,
   outputTokens: 3000,
   timeoutMs: 45000,
