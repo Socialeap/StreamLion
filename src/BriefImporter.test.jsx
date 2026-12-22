@@ -23,8 +23,13 @@ const { default: BriefImporter } = await import("./BriefImporter.jsx");
 const { BriefFailure, briefFailure } =
   await import("../server/brief-failure.js");
 const { intakeFor } = await import("./project-schema.js");
-const { fillEmptyBriefFields, readPendingBrief, briefRequest } =
-  await import("./brief-import.js");
+const {
+  fillEmptyBriefFields,
+  keepPendingBrief,
+  readPendingBrief,
+  briefRequest,
+} = await import("./brief-import.js");
+const { BRIEF_LIMITS } = await import("./brief-import-contract.js");
 const fields = intakeFor({
   title: "Existing draft",
   notes: "Keep this note",
@@ -766,7 +771,8 @@ test("unreadable PDF and failed preparation keep existing fields and return to a
   assert.equal(fields.title, "Existing draft");
 });
 
-test("brief POST timeout is bounded and never automatically retried", async () => {
+test("brief POST waits beyond the server timeout and never automatically retries", async (t) => {
+  const timeout = t.mock.method(AbortSignal, "timeout");
   let calls = 0;
   await assert.rejects(
     briefRequest("prepare", { text: "brief" }, async (_url, options) => {
@@ -778,6 +784,40 @@ test("brief POST timeout is bounded and never automatically retried", async () =
     /Timeout/,
   );
   assert.equal(calls, 1);
+  assert.equal(timeout.mock.calls.length, 1);
+  const [waitMs] = timeout.mock.calls[0].arguments;
+  assert.equal(waitMs, 60000);
+  assert.ok(waitMs > BRIEF_LIMITS.timeoutMs);
+});
+
+test("recovering a failed job displays its cause and clears the pending marker without resubmitting", async (t) => {
+  t.after(cleanup);
+  localStorage.clear();
+  t.mock.method(console, "warn", () => {});
+  const failure = briefFailure(new BriefFailure("provider_timeout"));
+  const routes = [];
+  keepPendingBrief("failed-draft", {
+    requestId: "existing-id",
+    scope: "scope",
+  });
+  const ui = render(
+    <BriefImporter
+      draftKey="failed-draft"
+      fields={fields}
+      onUse={() => assert.fail("A failure cannot populate the draft")}
+      request={async (route) => {
+        routes.push(route);
+        return route === "config" ? config : { state: "failed", ...failure };
+      }}
+    />,
+  );
+  fireEvent.click(ui.getByRole("button", { name: "Recover prepared brief" }));
+  assert.equal(
+    (await ui.findByText(/did not finish in time/)).textContent,
+    failure.error,
+  );
+  assert.equal(readPendingBrief("failed-draft"), null);
+  assert.deepEqual(routes, ["result?id=existing-id", "config"]);
 });
 
 test("blocked device storage prevents a paid request; failed draft import keeps its recoverable result", async (t) => {

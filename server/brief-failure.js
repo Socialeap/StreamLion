@@ -24,6 +24,7 @@ const messages = {
     "Account access or brief preparation permission changed during processing.",
   qa_permission_changed: "Owner QA permission changed before processing.",
   processing_failed: "The prepared brief could not be processed safely.",
+  interrupted: "Brief preparation was interrupted before it could finish.",
 };
 
 const reviewStages = new Set(["initial", "final"]);
@@ -62,6 +63,38 @@ export class BriefFailure extends Error {
   }
 }
 
+function failureReply(code, reference, summary = []) {
+  return {
+    errorCode: code,
+    ...(reference ? { reference } : {}),
+    error: [
+      messages[code],
+      ...summary,
+      "Reserved credits were returned; your draft is unchanged.",
+      ...(reference ? [`Reference: ${reference}.`] : []),
+    ].join(" "),
+  };
+}
+
+// Recovery uses only allowlisted copy and a support reference, never stored prose.
+export function recoverBriefFailure(receipt) {
+  if (!receipt) return null;
+  try {
+    const { code, reference } = JSON.parse(receipt);
+    if (typeof code !== "string" || !Object.hasOwn(messages, code)) return null;
+    if (code === "interrupted" && reference === undefined)
+      return failureReply(code);
+    if (
+      typeof reference !== "string" ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(reference)
+    )
+      return null;
+    return failureReply(code, reference);
+  } catch {
+    return null;
+  }
+}
+
 export function briefFailure(error) {
   const code = error instanceof BriefFailure ? error.code : "processing_failed";
   const reference = crypto.randomUUID();
@@ -94,14 +127,5 @@ export function briefFailure(error) {
         : {}),
     }),
   );
-  return {
-    errorCode: code,
-    reference,
-    error: [
-      messages[code],
-      ...summary,
-      "Reserved credits were returned; your draft is unchanged.",
-      `Reference: ${reference}.`,
-    ].join(" "),
-  };
+  return failureReply(code, reference, summary);
 }

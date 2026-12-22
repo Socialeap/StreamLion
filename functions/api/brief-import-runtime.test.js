@@ -73,7 +73,9 @@ async function runtimeFixture({ replacement = false } = {}) {
     for (const file of readdirSync(
       new URL("../../migrations/", import.meta.url),
     )
-      .filter((f) => f.endsWith(".sql"))
+      .filter(
+        (f) => f.endsWith(".sql") && f !== "0032_brief_failure_receipts.sql",
+      )
       .sort())
       schema.exec(
         readFileSync(
@@ -88,6 +90,17 @@ async function runtimeFixture({ replacement = false } = {}) {
       .all();
     const db = await mf.getD1Database("DB");
     await db.batch(ddl.map((row) => db.prepare(row.sql)));
+    await db
+      .prepare(
+        readFileSync(
+          new URL(
+            "../../migrations/0032_brief_failure_receipts.sql",
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      )
+      .run();
     await db
       .prepare(
         "INSERT INTO streamlion_google_sessions_v1(session_hash,google_subject,email,credentials,expires_at,workbook_id) VALUES(?,'a','synthetic@example.test','encrypted',?,'book-a')",
@@ -198,13 +211,19 @@ test("owner brief preparation completes and refunds correctly with real D1 trigg
       ).balance_micros,
       18900000,
     );
+    const failedId = "22222222-2222-4222-8222-222222222222";
     const failed = await call("prepare", {
       ...input,
-      requestId: "22222222-2222-4222-8222-222222222222",
+      requestId: failedId,
       text: "synthetic provider failure",
     });
-    assert.equal((await failed.json()).state, "failed");
+    const failure = await failed.json();
+    assert.equal(failure.state, "failed");
+    assert.equal(failure.errorCode, "provider_unavailable");
     assert.equal(failed.headers.get("X-Test-Provider-Calls"), "3");
+    const failedRecovery = await call("result?id=" + failedId);
+    assert.deepEqual(await failedRecovery.json(), failure);
+    assert.equal(failedRecovery.headers.get("X-Test-Provider-Calls"), "3");
     assert.equal(
       (
         await db
