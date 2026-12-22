@@ -34,14 +34,20 @@ const output = (value = project, overrides = {}) =>
   );
 async function fixture(
   t,
-  { migration = true, origin = "https://app.example" } = {},
+  {
+    migration = true,
+    receipts = migration,
+    origin = "https://app.example",
+  } = {},
 ) {
   const sql = new DatabaseSync(":memory:");
   t.after(() => sql.close());
   for (const name of readdirSync(new URL("../../migrations/", import.meta.url))
     .filter(
       (name) =>
-        name.endsWith(".sql") && (migration || !/^(0016|0031)_/.test(name)),
+        name.endsWith(".sql") &&
+        (migration || !/^(0016|0031)_/.test(name)) &&
+        (receipts || !/^0032_/.test(name)),
     )
     .sort())
     sql.exec(
@@ -1168,8 +1174,13 @@ test("provider failure categories expose no raw errors and never retry or refund
       assert(!JSON.stringify([logs, result]).includes(privateText));
       assert.equal(f.balance(), 1050000);
       const retry = await (await f.call("prepare", input, { fetcher })).json();
-      assert.equal(retry.state, "failed");
-      assert.equal(retry.reference, undefined); // Historical reasons are never invented.
+      assert.deepEqual(retry, result);
+      const recovered = await (await f.call("result?id=" + id)).json();
+      assert.deepEqual(recovered, result);
+      assert.equal(
+        (await f.call("result?id=" + id, null, { subject: "b" })).status,
+        404,
+      );
       assert.equal(calls, 1);
       assert.equal(logs.length, 1);
       assert.equal(f.balance(), 1050000);
@@ -1197,6 +1208,36 @@ test("post-provider storage failure is safely classified and refunds exactly onc
   assert(!JSON.stringify([result, logs]).includes("private database"));
   assert.equal(f.balance(), 1050000);
   assert.equal(f.calls(), 2);
+});
+
+test("a failed job from before the receipt migration remains recoverable without an invented reason", async (t) => {
+  const f = await fixture(t, { receipts: false });
+  f.activate();
+  t.mock.method(console, "warn", () => {});
+  const input = await f.input();
+  const failure = await (
+    await f.call("prepare", input, {
+      fetcher: async () => new Response(null, { status: 503 }),
+    })
+  ).json();
+  assert.equal(failure.errorCode, "provider_unavailable");
+  assert.equal(f.balance(), 1050000);
+  f.sql.exec(
+    readFileSync(
+      new URL(
+        "../../migrations/0032_brief_failure_receipts.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  const recovered = await (await f.call("result?id=" + id)).json();
+  assert.equal(recovered.state, "failed");
+  assert.equal(recovered.errorCode, undefined);
+  assert.equal(recovered.reference, undefined);
+  assert.match(recovered.error, /Reserved credits were returned/);
+  assert.equal(f.balance(), 1050000);
+  assert.equal(f.calls(), 0);
 });
 
 test("model request is bounded and cannot inherit a premium processing tier", async (t) => {
@@ -1561,10 +1602,10 @@ test("workbook changes block recovery; stale interrupted jobs refund and cannot 
     .run(otherId, value.scope, "hash", f.now(), f.now() + 86400000);
   assert.equal(f.balance(), 750000);
   f.advance(300001);
-  assert.equal(
-    (await (await f.call("result?id=" + otherId)).json()).state,
-    "failed",
-  );
+  const interrupted = await (await f.call("result?id=" + otherId)).json();
+  assert.equal(interrupted.state, "failed");
+  assert.equal(interrupted.errorCode, "interrupted");
+  assert.match(interrupted.error, /interrupted before it could finish/);
   assert.equal(f.balance(), 900000);
   await f.call("result?id=" + otherId);
   assert.equal(f.balance(), 900000);
@@ -1598,6 +1639,25 @@ test("daily cleanup supports pre-migration databases, erases expired results and
   assert.equal(row.result, null);
   assert.equal(row.state, "complete");
   assert.equal(f.balance(), 900000);
+});
+
+test("scheduled cleanup records an interrupted job and refunds only once", async (t) => {
+  const f = await fixture(t);
+  f.activate();
+  const value = await f.input();
+  f.sql
+    .prepare(
+      "INSERT INTO streamlion_brief_jobs_v1(mode,google_subject,request_id,scope,input_hash,quote_key,price_micros,reserve_micros,promotional,purchased,created_at,expires_at) VALUES('live','a',?,?,?,'quote',150000,100000,50000,100000,?,?)",
+    )
+    .run(id, value.scope, "hash", f.now(), f.now() + BRIEF_LIMITS.retentionMs);
+  assert.equal(f.balance(), 900000);
+  f.advance(BRIEF_LIMITS.staleMs + 1);
+  assert.ok((await purgeBriefState(f.db, f.now())).staleBriefsReturned > 0);
+  assert.equal((await purgeBriefState(f.db, f.now())).staleBriefsReturned, 0);
+  const recovered = await (await f.call("result?id=" + id)).json();
+  assert.equal(recovered.errorCode, "interrupted");
+  assert.equal(f.balance(), 1050000);
+  assert.equal(f.calls(), 0);
 });
 
 test("a persistent content finding is shown only on the signed-in refunded response", async (t) => {
@@ -1645,11 +1705,23 @@ test("a persistent content finding is shown only on the signed-in refunded respo
     /Avery Jones|SLP_|approximate arrival|Arrive around/,
   );
   const saved = f.sql
-    .prepare("SELECT state, result FROM streamlion_brief_jobs_v1")
+    .prepare(
+      "SELECT state, result, failure_receipt FROM streamlion_brief_jobs_v1",
+    )
     .get();
   assert.equal(saved.state, "failed");
   assert.equal(saved.result, null);
+  assert.deepEqual(JSON.parse(saved.failure_receipt), {
+    code: body.errorCode,
+    reference: body.reference,
+  });
   const retry = await (await f.call("prepare", input, { fetcher })).json();
   assert.doesNotMatch(retry.error, /approximate arrival/);
+  const recovered = await (await f.call("result?id=" + id)).json();
+  assert.deepEqual(recovered, retry);
+  assert.match(
+    recovered.error,
+    /final check still found errors after correction/,
+  );
   assert.equal(calls, 4);
 });

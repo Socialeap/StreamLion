@@ -1,3 +1,8 @@
+import {
+  hasBriefFailureReceipt,
+  interruptedBriefReceipt,
+} from "../server/brief-failure-receipt.js";
+
 export async function purgeExpiredSessions(database, now = Date.now()) {
   const results = await database.batch([
     database
@@ -41,6 +46,7 @@ export async function purgeBriefState(database, now = Date.now()) {
     )
     .first();
   if (!present) return { briefResultsRemoved: 0, staleBriefsReturned: 0 };
+  const receiptsEnabled = await hasBriefFailureReceipt(database);
   const results = await database.batch([
     database
       .prepare(
@@ -49,9 +55,13 @@ export async function purgeBriefState(database, now = Date.now()) {
       .bind(now),
     database
       .prepare(
-        "UPDATE streamlion_brief_jobs_v1 SET state='failed' WHERE state='pending' AND created_at<?",
+        `UPDATE streamlion_brief_jobs_v1 SET state='failed'${receiptsEnabled ? ",failure_receipt=?" : ""}
+        WHERE state='pending' AND created_at<?`,
       )
-      .bind(now - 300000),
+      .bind(
+        ...(receiptsEnabled ? [interruptedBriefReceipt] : []),
+        now - 300000,
+      ),
   ]);
   return {
     briefResultsRemoved: results[0].meta.changes,

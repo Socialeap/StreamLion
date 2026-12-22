@@ -1,5 +1,9 @@
 import { fetchRead } from "./network.js";
-import { BRIEF_LIMITS, validateBriefResult } from "./brief-import-contract.js";
+import {
+  BRIEF_LIMITS,
+  BRIEF_PREPARE_TIMEOUT_MS,
+  validateBriefResult,
+} from "./brief-import-contract.js";
 
 export const briefPendingKey = (draftKey) => draftKey + ":brief-import-v1";
 export function readPendingBrief(draftKey) {
@@ -21,21 +25,19 @@ export function forgetPendingBrief(draftKey) {
   localStorage.removeItem(briefPendingKey(draftKey));
 }
 export async function briefRequest(route, body, fetcher) {
-  const response = await fetchRead(
-    "/api/brief-import/" + route,
-    {
-      ...(body
-        ? {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          }
-        : {}),
-      credentials: "same-origin",
-      cache: "no-store",
-    },
-    { ...(fetcher ? { fetcher } : {}) },
-  );
+  const url = "/api/brief-import/" + route;
+  const options = { credentials: "same-origin", cache: "no-store" };
+  // Submit once. A connection failure leaves the existing job for GET recovery.
+  const response =
+    route === "prepare"
+      ? await (fetcher || fetch)(url, {
+          ...options,
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(BRIEF_PREPARE_TIMEOUT_MS),
+        })
+      : await fetchRead(url, options, { fetcher });
   const text = await response.text();
   if (text.length > BRIEF_LIMITS.responseBytes)
     throw new Error(

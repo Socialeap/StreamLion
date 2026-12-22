@@ -16,6 +16,8 @@ export const BRIEF_LIMITS = {
   retentionMs: 86400000,
 };
 export const BRIEF_MODEL = "gpt-6-luna";
+// Leave time for the server's authorization, reservation and settlement work.
+export const BRIEF_PREPARE_TIMEOUT_MS = BRIEF_LIMITS.timeoutMs + 15_000;
 function providerField(field) {
   const rule = { type: "string" };
   if (field.type === "money")

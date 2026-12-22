@@ -12,7 +12,15 @@ import {
   BRIEF_QA_REPLACEMENT_RESERVATION,
 } from "./brief-qa.js";
 import { briefQALimits } from "./brief-qa-replacement.js";
-import { BriefFailure, briefFailure } from "./brief-failure.js";
+import {
+  BriefFailure,
+  briefFailure,
+  recoverBriefFailure,
+} from "./brief-failure.js";
+import {
+  hasBriefFailureReceipt,
+  interruptedBriefReceipt,
+} from "./brief-failure-receipt.js";
 import { BRIEF_LIMITS, BRIEF_MODEL } from "../src/brief-import-contract.js";
 
 const characterLimit = BRIEF_LIMITS.characters.toLocaleString("en-US");
@@ -53,13 +61,19 @@ import {
 } from "./brief-pipeline.js";
 import { validatePrivateBrief } from "../src/brief-privacy.js";
 
-async function expire(db, mode, subject, now) {
+async function expire(db, mode, subject, now, receiptsEnabled) {
   // Stale jobs are never run again. Failed attempts still count against budgets.
   await db
     .prepare(
-      "UPDATE streamlion_brief_jobs_v1 SET state='failed' WHERE mode=? AND google_subject=? AND state='pending' AND created_at<?",
+      `UPDATE streamlion_brief_jobs_v1 SET state='failed'${receiptsEnabled ? ",failure_receipt=?" : ""}
+      WHERE mode=? AND google_subject=? AND state='pending' AND created_at<?`,
     )
-    .bind(mode, subject, now - BRIEF_LIMITS.staleMs)
+    .bind(
+      ...(receiptsEnabled ? [interruptedBriefReceipt] : []),
+      mode,
+      subject,
+      now - BRIEF_LIMITS.staleMs,
+    )
     .run();
   await db
     .prepare(
@@ -82,7 +96,7 @@ async function jobReply(env, row, scope, now, failure = null) {
       state: "failed",
       error:
         "The brief could not be prepared. Reserved credits were returned; your draft is unchanged.",
-      ...failure,
+      ...(failure ?? recoverBriefFailure(row.failure_receipt)),
     });
   if (row.state === "pending")
     return reply({ state: "pending", requestId: row.request_id }, 202);
@@ -179,7 +193,8 @@ export async function handleBriefImport(
         session.workbook_id || "",
       ]),
     );
-    await expire(db, mode, subject, timestamp);
+    const receiptsEnabled = await hasBriefFailureReceipt(db);
+    await expire(db, mode, subject, timestamp, receiptsEnabled);
     const find = (id) =>
       db
         .prepare(
@@ -500,12 +515,26 @@ export async function handleBriefImport(
       } catch (error) {
         failure = briefFailure(error);
         // Atomic, idempotent refund; no raw source, credentials or provider errors in logs.
-        await db
+        const failed = await db
           .prepare(
-            "UPDATE streamlion_brief_jobs_v1 SET state='failed' WHERE mode=? AND google_subject=? AND request_id=? AND state='pending'",
+            `UPDATE streamlion_brief_jobs_v1 SET state='failed'${receiptsEnabled ? ",failure_receipt=?" : ""}
+            WHERE mode=? AND google_subject=? AND request_id=? AND state='pending'`,
           )
-          .bind(mode, subject, input.requestId)
+          .bind(
+            ...(receiptsEnabled
+              ? [
+                  JSON.stringify({
+                    code: failure.errorCode,
+                    reference: failure.reference,
+                  }),
+                ]
+              : []),
+            mode,
+            subject,
+            input.requestId,
+          )
           .run();
+        if (!failed.meta?.changes) failure = null;
       }
       return jobReply(env, await find(input.requestId), scope, now(), failure);
     };
