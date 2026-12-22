@@ -21,6 +21,42 @@ const issue = (kind, message) => ({
   evidencePassage: 1,
 });
 
+test("a missing dependency only moves the affected values to review notes", async () => {
+  for (const missing of ["timeZone", "currency"]) {
+    const candidate = intakeFor({
+      title: "Store scan",
+      startLocal: "2026-12-27T08:00",
+      timeZone: "America/New_York",
+      offeredFee: "275",
+      currency: "USD",
+    });
+    candidate.fields[missing] = "";
+    let calls = 0;
+    const result = await extractBrief(
+      { OPENAI_API_KEY: "mock" },
+      filterBrief(
+        "Scan the store on December 27, 2026 at 8:00 AM. Quoted fee $275. " +
+          (missing === "timeZone"
+            ? "Currency is USD."
+            : "Appointment time zone is America/New_York."),
+      ),
+      async () => response(++calls === 1 ? candidate : { issues: [] }),
+    );
+    if (missing === "timeZone") {
+      assert.equal(result.fields.startLocal, "");
+      assert.match(result.fields.notes, /2026-12-27T08:00/);
+      assert.equal(result.fields.offeredFee, "275");
+      assert.equal(result.fields.currency, "USD");
+    } else {
+      assert.equal(result.fields.offeredFee, "");
+      assert.match(result.fields.notes, /Offered fee: 275/);
+      assert.equal(result.fields.startLocal, "2026-12-27T08:00");
+      assert.equal(result.fields.timeZone, "America/New_York");
+    }
+    assert.equal(calls, 2);
+  }
+});
+
 test("property size needs a matching area stated in the brief even if review misses a guess", async () => {
   for (const [source, propertySizeSqFt, expected] of [
     [
