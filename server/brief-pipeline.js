@@ -178,10 +178,15 @@ function correctionFieldKeys(issues) {
   if (visit.some((key) => keys.has(key))) {
     for (const key of visit) keys.add(key);
   }
-  const amounts = PROJECT_FIELDS.filter(({ type }) => type === "money");
-  if (keys.has("currency")) {
-    for (const { key } of amounts) keys.add(key);
-  } else if (amounts.some(({ key }) => keys.has(key))) keys.add("currency");
+  const payment = [
+    "currency",
+    ...PROJECT_FIELDS.filter(({ type }) => type === "money").map(
+      ({ key }) => key,
+    ),
+  ];
+  if (payment.some((key) => keys.has(key))) {
+    for (const key of payment) keys.add(key);
+  }
   return [...keys];
 }
 

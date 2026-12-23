@@ -440,6 +440,52 @@ for (const [dependency, affected, retainedLabel, text] of [
   });
 }
 
+test("a correction can move an explicitly offered fee from the agreed field to the offered field", async () => {
+  const initial = intakeFor({
+    title: "Store capture",
+    agreedFee: "275",
+    currency: "USD",
+    notes: "Bring the authorization letter.",
+  });
+  const outputs = [
+    initial,
+    {
+      issues: [
+        {
+          kind: "brief_error",
+          field: "agreedFee",
+          message: "USD 275 was offered but not agreed",
+          evidencePassage: 1,
+        },
+      ],
+    },
+    intakeFor({ title: "Store capture", offeredFee: "275", currency: "USD" }),
+    { issues: [] },
+  ];
+  let calls = 0;
+  let finalCandidate;
+  const result = await extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    filterBrief(
+      "Scan the store. Offered fee: USD 275. Bring the authorization letter.",
+    ),
+    async (_url, init) => {
+      if (calls === 3) {
+        const body = JSON.parse(init.body);
+        finalCandidate = JSON.parse(body.input[0].content).candidate.fields;
+      }
+      return response(outputs[calls++]);
+    },
+  );
+  assert.equal(calls, 4);
+  for (const fields of [finalCandidate, result.fields]) {
+    assert.equal(fields.agreedFee, "");
+    assert.equal(fields.offeredFee, "275");
+    assert.equal(fields.currency, "USD");
+    assert.equal(fields.notes, initial.fields.notes);
+  }
+});
+
 test("a fee rejected by review is never restored as the missing-currency fallback", async () => {
   const project = intakeFor({ title: "Store capture" });
   const wrongFee = {
