@@ -372,6 +372,117 @@ test("correction preserves unchallenged notes while restoring source attribution
   assert.match(result.fields.unresolved, /Confirm currency/);
 });
 
+for (const [dependency, affected, retainedLabel, text] of [
+  [
+    "currency",
+    ["currency", "offeredFee"],
+    /Offered fee: 275/,
+    "Confirmed December 27, 2026 at 8:00 AM, America/New_York. Quoted fee: $275.",
+  ],
+  [
+    "timeZone",
+    ["timeZone", "startLocal", "endLocal", "appointmentStatus"],
+    /Start date and time: 2026-12-27T08:00/,
+    "Confirmed December 27, 2026 at 8:00 AM. Quoted fee: USD 275.",
+  ],
+]) {
+  test(`a correction that clears ${dependency} retains the original dependent values in Additional notes`, async () => {
+    const initial = intakeFor({
+      title: "Store capture",
+      startLocal: "2026-12-27T08:00",
+      timeZone: "America/New_York",
+      appointmentStatus: "confirmed",
+      offeredFee: "275",
+      currency: "USD",
+      notes: "Bring the authorization letter.",
+    });
+    const corrected = intakeFor({ ...initial.fields });
+    for (const key of affected) corrected.fields[key] = "";
+    const outputs = [
+      initial,
+      {
+        issues: [
+          {
+            kind: "source_gap",
+            field: dependency,
+            message: `Confirm ${dependency}`,
+            evidencePassage: 0,
+          },
+        ],
+      },
+      corrected,
+      { issues: [] },
+    ];
+    let calls = 0;
+    let reviewedNotes;
+    const result = await extractBrief(
+      { OPENAI_API_KEY: "mock" },
+      filterBrief(`${text} Bring the authorization letter.`),
+      async (_url, init) => {
+        const body = JSON.parse(init.body);
+        if (calls === 3)
+          reviewedNotes = JSON.parse(body.input[0].content).candidate.fields
+            .notes;
+        return response(outputs[calls++]);
+      },
+    );
+    assert.equal(calls, 4);
+    for (const key of affected) assert.equal(result.fields[key], "", key);
+    assert.match(reviewedNotes, retainedLabel);
+    assert.match(result.fields.notes, retainedLabel);
+    assert.match(result.fields.notes, /Bring the authorization letter/);
+    assert.ok(!result.fields.notes.includes(initial.fields[dependency]));
+    assert.match(result.fields.unresolved, new RegExp(`Confirm ${dependency}`));
+    if (dependency === "timeZone") {
+      assert.match(result.fields.notes, /Appointment status: confirmed/);
+      assert.equal(result.fields.offeredFee, "275");
+    } else assert.equal(result.fields.startLocal, "2026-12-27T08:00");
+  });
+}
+
+test("a fee rejected by review is never restored as the missing-currency fallback", async () => {
+  const project = intakeFor({ title: "Store capture" });
+  const wrongFee = {
+    kind: "brief_error",
+    field: "offeredFee",
+    message: "The quoted fee is 275",
+    evidencePassage: 1,
+  };
+  const outputs = [
+    intakeFor({ ...project.fields, offeredFee: "725", currency: "USD" }),
+    {
+      issues: [
+        {
+          kind: "source_gap",
+          field: "currency",
+          message: "Confirm currency",
+          evidencePassage: 0,
+        },
+        wrongFee,
+      ],
+    },
+    project,
+    { issues: [wrongFee] },
+  ];
+  let calls = 0;
+  let reviewedNotes;
+  const run = extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    filterBrief("Capture the store. Quoted fee: $275."),
+    async (_url, init) => {
+      if (calls === 3) {
+        const body = JSON.parse(init.body);
+        reviewedNotes = JSON.parse(body.input[0].content).candidate.fields
+          .notes;
+      }
+      return response(outputs[calls++]);
+    },
+  );
+  await assert.rejects(run, /review_failed/);
+  assert.equal(calls, 4);
+  assert.doesNotMatch(reviewedNotes, /725|USD/);
+});
+
 test("source conflicts remain confirmation items; uncorrected generation defects cannot create endless paid loops", async () => {
   for (const kind of ["source_conflict", "source_gap", "brief_error"]) {
     let calls = 0;

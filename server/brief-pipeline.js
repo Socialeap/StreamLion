@@ -118,7 +118,11 @@ const reviewInstructions = `Read every element of briefPassages in order as one 
 
 // Keep dependent schedule and payment fields valid when their supporting value
 // is withheld. The original candidate text stays available for confirmation.
-function withholdUnconfirmedFields(candidate, issues) {
+function withholdUnconfirmedFields(
+  candidate,
+  issues,
+  { previousFields = {}, omitFromNotes = [] } = {},
+) {
   const uncertain = new Set(issues.map((issue) => issue.field));
   if (uncertain.has("timeZone")) uncertain.add("startLocal");
   if (uncertain.has("startLocal")) uncertain.add("endLocal");
@@ -130,10 +134,10 @@ function withholdUnconfirmedFields(candidate, issues) {
         !(uncertain.has("currency") && field.type === "money"))
     )
       continue;
-    if (candidate.fields[field.key])
-      retained.push(
-        `Unconfirmed extracted ${field.label}: ${candidate.fields[field.key]}`,
-      );
+    const value =
+      candidate.fields[field.key].trim() || previousFields[field.key];
+    if (value && !omitFromNotes.includes(field.key))
+      retained.push(`Unconfirmed extracted ${field.label}: ${value}`);
     candidate.fields[field.key] = "";
   }
   return retained;
@@ -149,6 +153,23 @@ const missingContext = {
     note: "Confirm the currency before using the extracted monetary amounts.",
   },
 };
+
+function retainUnsupportedDependencies(candidate, issues, previousFields) {
+  const fields = [];
+  if (issues.some(({ field }) => field === "timeZone"))
+    fields.push(...missingContext.missing_time_zone.fields);
+  if (issues.some(({ field }) => field === "currency"))
+    fields.push(...missingContext.missing_currency.fields);
+  if (!fields.length) return;
+  const retained = withholdUnconfirmedFields(candidate, fields, {
+    previousFields,
+    omitFromNotes: ["timeZone", "currency"],
+  });
+  if (retained.length)
+    candidate.fields.notes = [candidate.fields.notes, ...retained]
+      .filter(Boolean)
+      .join("\n");
+}
 
 // Allow dependent fields to be corrected together when their validation is shared.
 function correctionFieldKeys(issues) {
@@ -463,9 +484,19 @@ export async function preparePrivateBrief(
       FIELD_KEYS.some((key) => typeof corrected.fields[key] !== "string")
     )
       throw new BriefFailure("invalid_project");
+    // Retain values the review did not challenge if the correction cleared them
+    // along with a missing dependency. The final review checks these notes too.
+    const previousFields = { ...candidate.fields };
+    for (const { kind, field } of report.issues)
+      if (kind === "brief_error") delete previousFields[field];
     // Treat the correction as a patch so it cannot drop unchallenged facts.
     for (const key of fieldsToCorrect)
       candidate.fields[key] = corrected.fields[key];
+    retainUnsupportedDependencies(
+      candidate,
+      originalSourceIssues,
+      previousFields,
+    );
     candidate = checkCandidate(candidate);
     retained.push(
       ...withholdUnconfirmedFields(candidate, originalSourceIssues),
@@ -490,6 +521,7 @@ export async function preparePrivateBrief(
         (i) => i.field === issue.field && i.message === issue.message,
       ) === index,
   );
+  retainUnsupportedDependencies(candidate, confirmations);
   retained.push(...withholdUnconfirmedFields(candidate, confirmations));
   if (retained.length)
     candidate.fields.sourceNotes = [candidate.fields.sourceNotes, ...retained]
