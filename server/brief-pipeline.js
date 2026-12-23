@@ -172,22 +172,26 @@ function retainUnsupportedDependencies(candidate, issues, previousFields) {
 }
 
 // Allow corrections to move a fact between related fields as well as clear dependencies.
-function correctionFieldKeys(issues) {
-  const keys = new Set(issues.map(({ field }) => field));
-  const visit = PROJECT_FIELDS.filter(({ group }) => group === "Schedule").map(
-    ({ key }) => key,
-  );
-  if (visit.some((key) => keys.has(key))) {
-    for (const key of visit) keys.add(key);
-  }
-  const payment = [
+const correctionGroups = [
+  ...["Schedule", "Contacts"].map((group) =>
+    PROJECT_FIELDS.filter((field) => field.group === group).map(
+      ({ key }) => key,
+    ),
+  ),
+  [
     "currency",
     ...PROJECT_FIELDS.filter(({ type }) => type === "money").map(
       ({ key }) => key,
     ),
-  ];
-  if (payment.some((key) => keys.has(key))) {
-    for (const key of payment) keys.add(key);
+  ],
+];
+
+function correctionFieldKeys(issues) {
+  const keys = new Set(issues.map(({ field }) => field));
+  for (const group of correctionGroups) {
+    if (group.some((key) => keys.has(key))) {
+      for (const key of group) keys.add(key);
+    }
   }
   return [...keys];
 }

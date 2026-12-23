@@ -440,6 +440,76 @@ for (const [dependency, affected, retainedLabel, text] of [
   });
 }
 
+test("a correction can repair swapped requester and capture provider names and emails together", async () => {
+  const input = filterBrief(
+    "Requester Alice Morgan (alice@example.test). Capture provider Bob Davis (bob@example.test).",
+    {},
+    ["Alice Morgan", "Bob Davis"],
+  );
+  const reference = (text) =>
+    input.privacy.entries.find(({ value }) => value === text).token;
+  const requesterName = reference("Alice Morgan");
+  const requesterEmail = reference("alice@example.test");
+  const providerName = reference("Bob Davis");
+  const providerEmail = reference("bob@example.test");
+  const candidate = intakeFor({ title: "Store capture" });
+  const outputs = [
+    {
+      ...candidate,
+      fields: {
+        ...candidate.fields,
+        requesterName: providerName,
+        requesterEmail: providerEmail,
+        providerName: requesterName,
+        providerEmail: requesterEmail,
+      },
+    },
+    {
+      issues: [
+        {
+          kind: "brief_error",
+          field: "requesterName",
+          message: "The requester and capture provider are swapped",
+          evidencePassage: 1,
+        },
+      ],
+    },
+    {
+      ...candidate,
+      fields: {
+        ...candidate.fields,
+        requesterName,
+        requesterEmail,
+        providerName,
+        providerEmail,
+      },
+    },
+    { issues: [] },
+  ];
+  let calls = 0;
+  let reviewedRoles;
+  const result = await extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    input,
+    async (_url, init) => {
+      if (calls === 3) {
+        const body = JSON.parse(init.body);
+        reviewedRoles = JSON.parse(body.input[0].content).candidate.fields;
+      }
+      return response(outputs[calls++]);
+    },
+  );
+  assert.equal(calls, 4);
+  assert.equal(reviewedRoles.requesterName, requesterName);
+  assert.equal(reviewedRoles.requesterEmail, requesterEmail);
+  assert.equal(reviewedRoles.providerName, providerName);
+  assert.equal(reviewedRoles.providerEmail, providerEmail);
+  assert.equal(result.fields.requesterName, "Alice Morgan");
+  assert.equal(result.fields.requesterEmail, "alice@example.test");
+  assert.equal(result.fields.providerName, "Bob Davis");
+  assert.equal(result.fields.providerEmail, "bob@example.test");
+});
+
 test("a correction can turn an invented confirmed appointment into tentative availability", async () => {
   const initial = intakeFor({
     title: "Store capture",
