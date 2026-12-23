@@ -171,10 +171,12 @@ function retainUnsupportedDependencies(candidate, issues, previousFields) {
       .join("\n");
 }
 
-// Allow dependent fields to be corrected together when their validation is shared.
+// Allow corrections to move a fact between related fields as well as clear dependencies.
 function correctionFieldKeys(issues) {
   const keys = new Set(issues.map(({ field }) => field));
-  const visit = ["startLocal", "endLocal", "timeZone"];
+  const visit = PROJECT_FIELDS.filter(({ group }) => group === "Schedule").map(
+    ({ key }) => key,
+  );
   if (visit.some((key) => keys.has(key))) {
     for (const key of visit) keys.add(key);
   }

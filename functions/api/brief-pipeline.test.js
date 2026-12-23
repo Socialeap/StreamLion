@@ -440,6 +440,55 @@ for (const [dependency, affected, retainedLabel, text] of [
   });
 }
 
+test("a correction can turn an invented confirmed appointment into tentative availability", async () => {
+  const initial = intakeFor({
+    title: "Store capture",
+    startLocal: "2026-12-27T08:00",
+    timeZone: "America/New_York",
+    appointmentStatus: "confirmed",
+  });
+  const availability = "Tentatively around 8 AM on December 27.";
+  const outputs = [
+    initial,
+    {
+      issues: [
+        {
+          kind: "brief_error",
+          field: "startLocal",
+          message: "The source only gives a tentative arrival",
+          evidencePassage: 1,
+        },
+      ],
+    },
+    intakeFor({
+      title: "Store capture",
+      appointmentStatus: "proposed",
+      proposedTimes: availability,
+    }),
+    { issues: [] },
+  ];
+  let calls = 0;
+  let finalCandidate;
+  const result = await extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    filterBrief(`Capture the store. ${availability}`),
+    async (_url, init) => {
+      if (calls === 3) {
+        const body = JSON.parse(init.body);
+        finalCandidate = JSON.parse(body.input[0].content).candidate.fields;
+      }
+      return response(outputs[calls++]);
+    },
+  );
+  assert.equal(calls, 4);
+  for (const fields of [finalCandidate, result.fields]) {
+    assert.equal(fields.startLocal, "");
+    assert.equal(fields.timeZone, "");
+    assert.equal(fields.appointmentStatus, "proposed");
+    assert.equal(fields.proposedTimes, availability);
+  }
+});
+
 test("a correction can move an explicitly offered fee from the agreed field to the offered field", async () => {
   const initial = intakeFor({
     title: "Store capture",
