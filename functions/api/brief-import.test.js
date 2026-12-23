@@ -525,15 +525,17 @@ test("four-pass correction charges one job and restores encrypted results for a 
   assert.equal(recovered.project.fields.requesterEmail, "jane@example.test");
   assert.match(recovered.project.fields.deliverables, /entrance width/);
   assert.doesNotMatch(JSON.stringify(recovered.project), /9842|SLP_/);
-  assert.doesNotMatch(
-    JSON.stringify(
-      f.sql.prepare("SELECT * FROM streamlion_brief_jobs_v1").all(),
-    ),
-    /Jane Smith|jane@example|9842|SLP_/,
+  const jobs = f.sql.prepare("SELECT * FROM streamlion_brief_jobs_v1").all();
+  assert.equal(jobs.length, 1);
+  const { result, scope, input_hash, quote_key, ...metadata } = jobs[0];
+  assert.match(result, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+  // Encoded ciphertext and opaque identifiers may contain the dummy code by chance.
+  const plaintext = Object.values(metadata).filter(
+    (value) => typeof value === "string",
   );
-  assert.equal(
-    f.sql.prepare("SELECT COUNT(*) n FROM streamlion_brief_jobs_v1").get().n,
-    1,
+  assert.doesNotMatch(
+    plaintext.join("\n"),
+    /Jane Smith|jane@example|9842|SLP_/,
   );
   assert.equal(f.balance(), 900000);
 });
