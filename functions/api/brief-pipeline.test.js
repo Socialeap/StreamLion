@@ -440,6 +440,46 @@ for (const [dependency, affected, retainedLabel, text] of [
   });
 }
 
+test("a correction can repair swapped total and on-site hour estimates together", async () => {
+  for (const field of ["approxHours", "siteHours"]) {
+    const outputs = [
+      intakeFor({ title: "Store capture", approxHours: "3", siteHours: "5" }),
+      {
+        issues: [
+          {
+            kind: "brief_error",
+            field,
+            message: "The total and on-site estimates are reversed",
+            evidencePassage: 1,
+          },
+        ],
+      },
+      intakeFor({ title: "Store capture", approxHours: "5", siteHours: "3" }),
+      { issues: [] },
+    ];
+    let calls = 0;
+    let finalCandidate;
+    const result = await extractBrief(
+      { OPENAI_API_KEY: "mock" },
+      filterBrief(
+        "Scan the store. Estimate 5 hours total, including 3 hours on site.",
+      ),
+      async (_url, init) => {
+        if (calls === 3) {
+          const body = JSON.parse(init.body);
+          finalCandidate = JSON.parse(body.input[0].content).candidate.fields;
+        }
+        return response(outputs[calls++]);
+      },
+    );
+    assert.equal(calls, 4);
+    assert.equal(finalCandidate.approxHours, "5", field);
+    assert.equal(finalCandidate.siteHours, "3", field);
+    assert.equal(result.fields.approxHours, "5", field);
+    assert.equal(result.fields.siteHours, "3", field);
+  }
+});
+
 test("a correction can repair swapped requester and capture provider names and emails together", async () => {
   const input = filterBrief(
     "Requester Alice Morgan (alice@example.test). Capture provider Bob Davis (bob@example.test).",

@@ -173,6 +173,7 @@ function retainUnsupportedDependencies(candidate, issues, previousFields) {
 
 // Allow corrections to move a fact between related fields as well as clear dependencies.
 const correctionGroups = [
+  ["approxHours", "siteHours"],
   ...["Schedule", "Contacts"].map((group) =>
     PROJECT_FIELDS.filter((field) => field.group === group).map(
       ({ key }) => key,
