@@ -440,6 +440,54 @@ for (const [dependency, affected, retainedLabel, text] of [
   });
 }
 
+test("a correction can move explicitly excluded work out of scope", async () => {
+  const initial = intakeFor({
+    title: "Store capture",
+    scope: "Scan the interior and exterior.",
+    notes: "Bring the authorization letter.",
+  });
+  const outputs = [
+    initial,
+    {
+      issues: [
+        {
+          kind: "brief_error",
+          field: "scope",
+          message: "The source excludes exterior scanning",
+          evidencePassage: 1,
+        },
+      ],
+    },
+    intakeFor({
+      title: "Store capture",
+      scope: "Scan the interior.",
+      exclusions: "Exterior scanning is excluded.",
+    }),
+    { issues: [] },
+  ];
+  let calls = 0;
+  let finalCandidate;
+  const result = await extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    filterBrief(
+      "Scan the store interior. Exterior scanning is excluded. Bring the authorization letter.",
+    ),
+    async (_url, init) => {
+      if (calls === 3) {
+        const body = JSON.parse(init.body);
+        finalCandidate = JSON.parse(body.input[0].content).candidate.fields;
+      }
+      return response(outputs[calls++]);
+    },
+  );
+  assert.equal(calls, 4);
+  for (const fields of [finalCandidate, result.fields]) {
+    assert.equal(fields.scope, "Scan the interior.");
+    assert.equal(fields.exclusions, "Exterior scanning is excluded.");
+    assert.equal(fields.notes, initial.fields.notes);
+  }
+});
+
 test("a correction can repair swapped total and on-site hour estimates together", async () => {
   for (const field of ["approxHours", "siteHours"]) {
     const outputs = [
