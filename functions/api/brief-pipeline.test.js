@@ -242,7 +242,7 @@ test("generation and independent source review restore private references only a
   assert.equal(result.fields.requesterEmail, "jane@example.test");
 });
 
-test("a finding triggers exactly one full correction and a final check against the original source", async () => {
+test("a finding triggers exactly one targeted correction and a final check against the original source", async () => {
   const input = filterBrief("Photos of stage\nMeasure entrance width.");
   const candidates = [
     intakeFor({ title: "Capture", deliverables: "Photos of stage" }),
@@ -276,6 +276,464 @@ test("a finding triggers exactly one full correction and a final check against t
     input.text,
   );
   assert.match(result.fields.deliverables, /entrance width/);
+});
+
+test("correction preserves unchallenged notes while restoring source attribution, rationale and delivery alternatives", async () => {
+  const input = filterBrief(
+    "[Document 1]\nScope template: ParentCo stores. With Pro 3, skip mirror marking because exterior scanning is required. Upload to the Studio account.\n\n" +
+      "[Pasted notes]\nThis is a LocalCo site. ParentCo owns LocalCo and the template applies to this job. You may also transfer directly to the production coordinator. Confirmed December 27, 2026 at 8:00 AM. Fee: $200 + $75 travel ($275 total).",
+  );
+  const appointmentAndFee =
+    "Confirmed December 27, 2026 at 8:00 AM. Quoted fee: $200 + $75 travel ($275 total).";
+  const initial = intakeFor({
+    title: "LocalCo site scan",
+    scope: "LocalCo scope. With Pro 3, skip mirror marking.",
+    deliverables: "Upload to the Studio account.",
+    notes: appointmentAndFee,
+  });
+  const corrected = intakeFor({
+    title: "ParentCo site scan",
+    scope:
+      "ParentCo store scope applies to its LocalCo site. With Pro 3, skip mirror marking because exterior scanning is required.",
+    deliverables:
+      "Upload to the Studio account or transfer directly to the production coordinator.",
+  });
+  const findings = {
+    issues: [
+      {
+        ...issue(
+          "brief_error",
+          "Retain the original ParentCo scope attribution",
+        ),
+        field: "scope",
+      },
+      {
+        ...issue(
+          "brief_error",
+          "Retain the reason for skipping mirror marking with Pro 3",
+        ),
+        field: "scope",
+      },
+      issue("brief_error", "Include the transfer alternative"),
+      {
+        ...issue("source_gap", "Confirm time zone for the stated appointment"),
+        field: "timeZone",
+        evidencePassage: 0,
+      },
+      {
+        ...issue("source_gap", "Confirm currency for the quoted amount"),
+        field: "currency",
+        evidencePassage: 0,
+      },
+    ],
+  };
+  let calls = 0;
+  const result = await extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    input,
+    async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const content = JSON.parse(body.input[0].content);
+      switch (++calls) {
+        case 1:
+          assert.match(body.instructions, /authorized alternatives/);
+          return response(initial);
+        case 2:
+          assert.match(
+            body.instructions,
+            /trigger, action or exception.*reason/,
+          );
+          return response(findings);
+        case 3:
+          assert.ok(content.fieldsToCorrect.includes("scope"));
+          assert.ok(content.fieldsToCorrect.includes("deliverables"));
+          assert.ok(!content.fieldsToCorrect.includes("title"));
+          assert.ok(!content.fieldsToCorrect.includes("notes"));
+          assert.equal(content.findings.issues.length, 5);
+          return response(corrected);
+        default:
+          assert.equal(content.briefPassages.join(""), input.text);
+          assert.equal(content.candidate.fields.title, initial.fields.title);
+          assert.equal(content.candidate.fields.notes, appointmentAndFee);
+          assert.equal(content.candidate.fields.scope, corrected.fields.scope);
+          assert.equal(
+            content.candidate.fields.deliverables,
+            corrected.fields.deliverables,
+          );
+          return response({ issues: [] });
+      }
+    },
+  );
+  assert.equal(calls, 4);
+  assert.equal(result.fields.notes, appointmentAndFee);
+  assert.equal(result.fields.startLocal, "");
+  assert.equal(result.fields.offeredFee, "");
+  assert.match(result.fields.unresolved, /Confirm time zone/);
+  assert.match(result.fields.unresolved, /Confirm currency/);
+});
+
+for (const [dependency, affected, retainedLabel, text] of [
+  [
+    "currency",
+    ["currency", "offeredFee"],
+    /Offered fee: 275/,
+    "Confirmed December 27, 2026 at 8:00 AM, America/New_York. Quoted fee: $275.",
+  ],
+  [
+    "timeZone",
+    ["timeZone", "startLocal", "endLocal", "appointmentStatus"],
+    /Start date and time: 2026-12-27T08:00/,
+    "Confirmed December 27, 2026 at 8:00 AM. Quoted fee: USD 275.",
+  ],
+]) {
+  test(`a correction that clears ${dependency} retains the original dependent values in Additional notes`, async () => {
+    const initial = intakeFor({
+      title: "Store capture",
+      startLocal: "2026-12-27T08:00",
+      timeZone: "America/New_York",
+      appointmentStatus: "confirmed",
+      offeredFee: "275",
+      currency: "USD",
+      notes: "Bring the authorization letter.",
+    });
+    const corrected = intakeFor({ ...initial.fields });
+    for (const key of affected) corrected.fields[key] = "";
+    const outputs = [
+      initial,
+      {
+        issues: [
+          {
+            kind: "source_gap",
+            field: dependency,
+            message: `Confirm ${dependency}`,
+            evidencePassage: 0,
+          },
+        ],
+      },
+      corrected,
+      { issues: [] },
+    ];
+    let calls = 0;
+    let reviewedNotes;
+    const result = await extractBrief(
+      { OPENAI_API_KEY: "mock" },
+      filterBrief(`${text} Bring the authorization letter.`),
+      async (_url, init) => {
+        const body = JSON.parse(init.body);
+        if (calls === 3)
+          reviewedNotes = JSON.parse(body.input[0].content).candidate.fields
+            .notes;
+        return response(outputs[calls++]);
+      },
+    );
+    assert.equal(calls, 4);
+    for (const key of affected) assert.equal(result.fields[key], "", key);
+    assert.match(reviewedNotes, retainedLabel);
+    assert.match(result.fields.notes, retainedLabel);
+    assert.match(result.fields.notes, /Bring the authorization letter/);
+    assert.ok(!result.fields.notes.includes(initial.fields[dependency]));
+    assert.match(result.fields.unresolved, new RegExp(`Confirm ${dependency}`));
+    if (dependency === "timeZone") {
+      assert.match(result.fields.notes, /Appointment status: confirmed/);
+      assert.equal(result.fields.offeredFee, "275");
+    } else assert.equal(result.fields.startLocal, "2026-12-27T08:00");
+  });
+}
+
+test("a correction can move explicitly excluded work out of scope", async () => {
+  const initial = intakeFor({
+    title: "Store capture",
+    scope: "Scan the interior and exterior.",
+    notes: "Bring the authorization letter.",
+  });
+  const outputs = [
+    initial,
+    {
+      issues: [
+        {
+          kind: "brief_error",
+          field: "scope",
+          message: "The source excludes exterior scanning",
+          evidencePassage: 1,
+        },
+      ],
+    },
+    intakeFor({
+      title: "Store capture",
+      scope: "Scan the interior.",
+      exclusions: "Exterior scanning is excluded.",
+    }),
+    { issues: [] },
+  ];
+  let calls = 0;
+  let finalCandidate;
+  const result = await extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    filterBrief(
+      "Scan the store interior. Exterior scanning is excluded. Bring the authorization letter.",
+    ),
+    async (_url, init) => {
+      if (calls === 3) {
+        const body = JSON.parse(init.body);
+        finalCandidate = JSON.parse(body.input[0].content).candidate.fields;
+      }
+      return response(outputs[calls++]);
+    },
+  );
+  assert.equal(calls, 4);
+  for (const fields of [finalCandidate, result.fields]) {
+    assert.equal(fields.scope, "Scan the interior.");
+    assert.equal(fields.exclusions, "Exterior scanning is excluded.");
+    assert.equal(fields.notes, initial.fields.notes);
+  }
+});
+
+test("a correction can repair swapped total and on-site hour estimates together", async () => {
+  for (const field of ["approxHours", "siteHours"]) {
+    const outputs = [
+      intakeFor({ title: "Store capture", approxHours: "3", siteHours: "5" }),
+      {
+        issues: [
+          {
+            kind: "brief_error",
+            field,
+            message: "The total and on-site estimates are reversed",
+            evidencePassage: 1,
+          },
+        ],
+      },
+      intakeFor({ title: "Store capture", approxHours: "5", siteHours: "3" }),
+      { issues: [] },
+    ];
+    let calls = 0;
+    let finalCandidate;
+    const result = await extractBrief(
+      { OPENAI_API_KEY: "mock" },
+      filterBrief(
+        "Scan the store. Estimate 5 hours total, including 3 hours on site.",
+      ),
+      async (_url, init) => {
+        if (calls === 3) {
+          const body = JSON.parse(init.body);
+          finalCandidate = JSON.parse(body.input[0].content).candidate.fields;
+        }
+        return response(outputs[calls++]);
+      },
+    );
+    assert.equal(calls, 4);
+    assert.equal(finalCandidate.approxHours, "5", field);
+    assert.equal(finalCandidate.siteHours, "3", field);
+    assert.equal(result.fields.approxHours, "5", field);
+    assert.equal(result.fields.siteHours, "3", field);
+  }
+});
+
+test("a correction can repair swapped requester and capture provider names and emails together", async () => {
+  const input = filterBrief(
+    "Requester Alice Morgan (alice@example.test). Capture provider Bob Davis (bob@example.test).",
+    {},
+    ["Alice Morgan", "Bob Davis"],
+  );
+  const reference = (text) =>
+    input.privacy.entries.find(({ value }) => value === text).token;
+  const requesterName = reference("Alice Morgan");
+  const requesterEmail = reference("alice@example.test");
+  const providerName = reference("Bob Davis");
+  const providerEmail = reference("bob@example.test");
+  const candidate = intakeFor({ title: "Store capture" });
+  const outputs = [
+    {
+      ...candidate,
+      fields: {
+        ...candidate.fields,
+        requesterName: providerName,
+        requesterEmail: providerEmail,
+        providerName: requesterName,
+        providerEmail: requesterEmail,
+      },
+    },
+    {
+      issues: [
+        {
+          kind: "brief_error",
+          field: "requesterName",
+          message: "The requester and capture provider are swapped",
+          evidencePassage: 1,
+        },
+      ],
+    },
+    {
+      ...candidate,
+      fields: {
+        ...candidate.fields,
+        requesterName,
+        requesterEmail,
+        providerName,
+        providerEmail,
+      },
+    },
+    { issues: [] },
+  ];
+  let calls = 0;
+  let reviewedRoles;
+  const result = await extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    input,
+    async (_url, init) => {
+      if (calls === 3) {
+        const body = JSON.parse(init.body);
+        reviewedRoles = JSON.parse(body.input[0].content).candidate.fields;
+      }
+      return response(outputs[calls++]);
+    },
+  );
+  assert.equal(calls, 4);
+  assert.equal(reviewedRoles.requesterName, requesterName);
+  assert.equal(reviewedRoles.requesterEmail, requesterEmail);
+  assert.equal(reviewedRoles.providerName, providerName);
+  assert.equal(reviewedRoles.providerEmail, providerEmail);
+  assert.equal(result.fields.requesterName, "Alice Morgan");
+  assert.equal(result.fields.requesterEmail, "alice@example.test");
+  assert.equal(result.fields.providerName, "Bob Davis");
+  assert.equal(result.fields.providerEmail, "bob@example.test");
+});
+
+test("a correction can turn an invented confirmed appointment into tentative availability", async () => {
+  const initial = intakeFor({
+    title: "Store capture",
+    startLocal: "2026-12-27T08:00",
+    timeZone: "America/New_York",
+    appointmentStatus: "confirmed",
+  });
+  const availability = "Tentatively around 8 AM on December 27.";
+  const outputs = [
+    initial,
+    {
+      issues: [
+        {
+          kind: "brief_error",
+          field: "startLocal",
+          message: "The source only gives a tentative arrival",
+          evidencePassage: 1,
+        },
+      ],
+    },
+    intakeFor({
+      title: "Store capture",
+      appointmentStatus: "proposed",
+      proposedTimes: availability,
+    }),
+    { issues: [] },
+  ];
+  let calls = 0;
+  let finalCandidate;
+  const result = await extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    filterBrief(`Capture the store. ${availability}`),
+    async (_url, init) => {
+      if (calls === 3) {
+        const body = JSON.parse(init.body);
+        finalCandidate = JSON.parse(body.input[0].content).candidate.fields;
+      }
+      return response(outputs[calls++]);
+    },
+  );
+  assert.equal(calls, 4);
+  for (const fields of [finalCandidate, result.fields]) {
+    assert.equal(fields.startLocal, "");
+    assert.equal(fields.timeZone, "");
+    assert.equal(fields.appointmentStatus, "proposed");
+    assert.equal(fields.proposedTimes, availability);
+  }
+});
+
+test("a correction can move an explicitly offered fee from the agreed field to the offered field", async () => {
+  const initial = intakeFor({
+    title: "Store capture",
+    agreedFee: "275",
+    currency: "USD",
+    notes: "Bring the authorization letter.",
+  });
+  const outputs = [
+    initial,
+    {
+      issues: [
+        {
+          kind: "brief_error",
+          field: "agreedFee",
+          message: "USD 275 was offered but not agreed",
+          evidencePassage: 1,
+        },
+      ],
+    },
+    intakeFor({ title: "Store capture", offeredFee: "275", currency: "USD" }),
+    { issues: [] },
+  ];
+  let calls = 0;
+  let finalCandidate;
+  const result = await extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    filterBrief(
+      "Scan the store. Offered fee: USD 275. Bring the authorization letter.",
+    ),
+    async (_url, init) => {
+      if (calls === 3) {
+        const body = JSON.parse(init.body);
+        finalCandidate = JSON.parse(body.input[0].content).candidate.fields;
+      }
+      return response(outputs[calls++]);
+    },
+  );
+  assert.equal(calls, 4);
+  for (const fields of [finalCandidate, result.fields]) {
+    assert.equal(fields.agreedFee, "");
+    assert.equal(fields.offeredFee, "275");
+    assert.equal(fields.currency, "USD");
+    assert.equal(fields.notes, initial.fields.notes);
+  }
+});
+
+test("a fee rejected by review is never restored as the missing-currency fallback", async () => {
+  const project = intakeFor({ title: "Store capture" });
+  const wrongFee = {
+    kind: "brief_error",
+    field: "offeredFee",
+    message: "The quoted fee is 275",
+    evidencePassage: 1,
+  };
+  const outputs = [
+    intakeFor({ ...project.fields, offeredFee: "725", currency: "USD" }),
+    {
+      issues: [
+        {
+          kind: "source_gap",
+          field: "currency",
+          message: "Confirm currency",
+          evidencePassage: 0,
+        },
+        wrongFee,
+      ],
+    },
+    project,
+    { issues: [wrongFee] },
+  ];
+  let calls = 0;
+  let reviewedNotes;
+  const run = extractBrief(
+    { OPENAI_API_KEY: "mock" },
+    filterBrief("Capture the store. Quoted fee: $275."),
+    async (_url, init) => {
+      if (calls === 3) {
+        const body = JSON.parse(init.body);
+        reviewedNotes = JSON.parse(body.input[0].content).candidate.fields
+          .notes;
+      }
+      return response(outputs[calls++]);
+    },
+  );
+  await assert.rejects(run, /review_failed/);
+  assert.equal(calls, 4);
+  assert.doesNotMatch(reviewedNotes, /725|USD/);
 });
 
 test("source conflicts remain confirmation items; uncorrected generation defects cannot create endless paid loops", async () => {
