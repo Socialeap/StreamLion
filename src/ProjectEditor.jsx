@@ -68,6 +68,7 @@ export default function ProjectEditor({
   project,
   draftId,
   onSave,
+  onScrollToTop = (behavior) => window.scrollTo?.({ top: 0, behavior }),
   onCancel,
   onConnectGoogle,
   onRefreshProjects,
@@ -177,7 +178,7 @@ export default function ProjectEditor({
     setStep(target);
     setFurthest((value) => Math.max(value, target));
     try {
-      window.scrollTo?.({ top: 0, behavior: "smooth" });
+      onScrollToTop("smooth");
     } catch {
       // A browser without smooth scrolling still gets the next step.
     }
@@ -256,7 +257,7 @@ export default function ProjectEditor({
     } catch (exception) {
       setError(exception.message);
       if (!fields.title.trim()) goTo(1);
-      else window.scrollTo?.({ top: 0, behavior: "smooth" });
+      else onScrollToTop("smooth");
     } finally {
       setBusy(false);
     }
