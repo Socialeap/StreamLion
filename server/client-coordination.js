@@ -787,7 +787,15 @@ export async function handleCoordination({ request, env, params = {} }) {
             body.brand.trim(),
           )
         ).name,
-        credentials: await seal(env, credentials, id),
+        credentials: await seal(
+          env,
+          {
+            accessToken: credentials.accessToken,
+            refreshToken: credentials.refreshToken,
+            expiresAt: credentials.expiresAt,
+          },
+          id,
+        ),
         expires_at: Date.now() + 365 * DAY,
         revoked: 0,
       };

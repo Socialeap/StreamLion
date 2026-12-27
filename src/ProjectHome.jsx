@@ -96,6 +96,7 @@ function ProjectHomeContent({
   connected,
   siteCopy,
   onSiteCopy,
+  calendar,
 }) {
   const key = `${scope}:checklist:${project.id}`;
   const savedText = workflowNote(notes, project.id)?.text || "";
@@ -496,6 +497,7 @@ function ProjectHomeContent({
                     `· ${project.appointmentStatus}`}
                 </p>
                 <p>{address || "Site address not set"}</p>
+                {calendar && <VisitCalendarActions {...calendar} />}
                 <div className="actions">
                   {address && (
                     <a
@@ -918,5 +920,38 @@ function ProjectHomeContent({
         </footer>
       )}
     </section>
+  );
+}
+
+function VisitCalendarActions({ connected, attempt, onAdd, onConnect }) {
+  const messages = {
+    created: "Added to Google Calendar.",
+    existing: "This visit is already in Google Calendar.",
+    different:
+      "This project already has a Google Calendar event at a different time. Open the event to update it.",
+  };
+  if (attempt?.busy) return <p role="status">Adding to Google Calendar…</p>;
+  return (
+    <div>
+      {attempt?.error && <p role="alert">{attempt.error}</p>}
+      {attempt?.result && <p role="status">{messages[attempt.result]}</p>}
+      {attempt?.link && (
+        <a href={attempt.link} target="_blank" rel="noopener noreferrer">
+          Open Google Calendar event
+        </a>
+      )}
+      {!attempt?.result &&
+        (connected ? (
+          <button type="button" onClick={onAdd}>
+            {attempt?.error
+              ? "Retry Google Calendar"
+              : "Add to Google Calendar"}
+          </button>
+        ) : (
+          <button type="button" onClick={onConnect}>
+            Set up Google Calendar
+          </button>
+        ))}
+    </div>
   );
 }
