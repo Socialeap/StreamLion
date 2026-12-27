@@ -1333,12 +1333,32 @@ test("temporary owner workspace QA allows Picker access only while its server gr
   );
 });
 
+function enableOwnerCalendar(f) {
+  f.db.exec(`
+    CREATE TABLE streamlion_admin_policy_v1(mode TEXT,enabled INTEGER);
+    CREATE TABLE streamlion_admin_owners_v1(mode TEXT,google_subject TEXT,email TEXT,enabled INTEGER);
+    INSERT INTO streamlion_admin_policy_v1 VALUES('live',1);
+    INSERT INTO streamlion_admin_owners_v1
+      VALUES('live','account-a','shakoure@transcendencemedia.com',1);
+    UPDATE streamlion_google_sessions_v1 SET email='shakoure@transcendencemedia.com';
+  `);
+  f.env.ENABLE_GOOGLE_CALENDAR = "owner-only";
+}
+
 test("Calendar consent is optional and pinned to the signed-in session and exact Google account", async (t) => {
   const f = fixture();
   const id = await f.session();
-  const other = await f.session({ id: "b".repeat(43) });
-  f.env.ENABLE_GOOGLE_CALENDAR = "true";
+  const other = await f.session({ id: "b".repeat(43), subject: "account-b" });
+  enableOwnerCalendar(f);
   const scope = "https://www.googleapis.com/auth/calendar.events.owned";
+  const unrelated = { cookie: other, account: "account-b" };
+  assert.equal((await (await f.request("session", unrelated)).json()).calendarAvailable, undefined);
+  assert.match((await f.request("start?feature=calendar", unrelated)).headers.get("Location"), /calendar=failed/);
+  assert.equal((await f.request("calendar/event", { ...unrelated, method: "POST" })).status, 403);
+  assert.equal((await f.request("calendar/disable", { ...unrelated, method: "POST" })).status, 403);
+  f.env.ENABLE_GOOGLE_CALENDAR = "true";
+  assert.match((await f.request("start?feature=calendar", { cookie: id })).headers.get("Location"), /calendar=failed/);
+  f.env.ENABLE_GOOGLE_CALENDAR = "owner-only";
   const start = await f.request("start?feature=calendar", { cookie: id });
   const oauth = new URL(start.headers.get("Location"));
   assert.equal(oauth.searchParams.get("scope"), "openid email " + scope);
@@ -1367,7 +1387,7 @@ test("Calendar consent is optional and pinned to the signed-in session and exact
             expires_in: 3600,
             scope: consent,
           }
-        : { sub: subject, email: "provider@example.com", email_verified: true },
+        : { sub: subject, email: "shakoure@transcendencemedia.com", email_verified: true },
     ),
   );
   assert.match(
@@ -1375,6 +1395,10 @@ test("Calendar consent is optional and pinned to the signed-in session and exact
     /calendar=failed/,
   );
   assert.equal(fetchMock.mock.callCount(), 0);
+  f.db.exec("UPDATE streamlion_admin_owners_v1 SET enabled=0");
+  assert.match((await callback()).headers.get("Location"), /calendar=failed/);
+  assert.equal(fetchMock.mock.callCount(), 0);
+  f.db.exec("UPDATE streamlion_admin_owners_v1 SET enabled=1");
   assert.match(
     (await callback()).headers.get("Location"),
     /calendar=cancelled/,
@@ -1407,8 +1431,8 @@ test("Calendar consent is optional and pinned to the signed-in session and exact
 
 test("Calendar creates one private event, verifies duplicate retries and stops after opt-out", async (t) => {
   const f = fixture();
-  f.env.ENABLE_GOOGLE_CALENDAR = "true";
   const id = await f.session();
+  enableOwnerCalendar(f);
   const row = f.db.prepare("SELECT * FROM streamlion_google_sessions_v1").get();
   const credentials = await unseal(f.env, row.credentials, row.session_hash);
   credentials.calendar = {
