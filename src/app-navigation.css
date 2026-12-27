@@ -379,6 +379,10 @@
   .workspace-bottom-nav > :is(button, a) {
     gap: 4px;
   }
+  .workspace-footer > .workspace-bottom-nav > :is(button, a) {
+    padding-inline: 1px;
+    font-size: clamp(10px, 2.8vw, 11px);
+  }
   .workspace-bottom-nav > :is(button, a) > svg {
     width: 24px;
     height: 24px;
