@@ -2,12 +2,15 @@ import { useEffect, useState, useRef } from "react";
 import BackupPanel from "./BackupPanel.jsx";
 import SupportPanel from "./SupportPanel.jsx";
 import SectionHeading from "./SectionHeading.jsx";
-import { FolderSync, HardDrive, FolderOpen } from "lucide-react";
+import { CalendarDays, FolderSync, HardDrive, FolderOpen } from "lucide-react";
 import { fetchRead } from "./network.js";
 import {
   connectGoogle,
   forgetGoogleConnection,
   startPersistentGoogle,
+  googleCalendarSettings,
+  connectGoogleCalendar,
+  disableGoogleCalendar,
   googleAccount,
   googleFolderId,
   googleFolderLocation,
@@ -42,6 +45,7 @@ export default function Connections({
   onConnectionBusy,
   onContinue,
   accountPage = false,
+  calendarReturn,
 }) {
   const PageTitle = accountPage ? "h2" : "h1";
   const [error, setError] = useState(""),
@@ -52,6 +56,8 @@ export default function Connections({
     [configAttempt, setConfigAttempt] = useState(0),
     [googleConfig, setGoogleConfig] = useState(null);
   const connected = hasGoogleSession();
+  const calendar = googleCalendarSettings();
+  const [showCalendarReturn, setShowCalendarReturn] = useState(calendarReturn);
   const [folderId, setFolderId] = useState(googleFolderId());
   const [createdSelection, setCreatedSelection] = useState("");
   const [folderDetails, setFolderDetails] = useState(null);
@@ -555,6 +561,50 @@ export default function Connections({
           Drive. You control access to the files you create or choose.
         </p>
       </section>
+      {calendar.available && (
+        <section className="editor section-card">
+          <SectionHeading icon={CalendarDays} tone="blue">
+            Google Calendar
+          </SectionHeading>
+          <p>
+            Add confirmed visits to the primary calendar for {account}.
+            StreamLion sends the project name and schedule. If you leave the end
+            time blank, Calendar reserves one hour. Existing events can be
+            rescheduled directly in Google Calendar.
+          </p>
+          {showCalendarReturn === "cancelled" && (
+            <p role="status">Calendar access wasn’t granted.</p>
+          )}
+          {showCalendarReturn === "failed" && (
+            <p role="alert">
+              Calendar couldn’t connect. Try again with {account}.
+            </p>
+          )}
+          {calendar.connected ? (
+            <>
+              <p role="status">Automatic calendar events are on.</p>
+              <button
+                disabled={busy || busyCapture}
+                onClick={() =>
+                  act(async () => {
+                    await disableGoogleCalendar();
+                    setShowCalendarReturn("");
+                  })
+                }
+              >
+                Turn off automatic calendar events
+              </button>
+            </>
+          ) : (
+            <button
+              disabled={busy || busyCapture}
+              onClick={connectGoogleCalendar}
+            >
+              Connect Google Calendar
+            </button>
+          )}
+        </section>
+      )}
       {bookId && onSiteCopy && (
         <section className="editor section-card site-copy-control">
           <SectionHeading icon={HardDrive} tone="blue">

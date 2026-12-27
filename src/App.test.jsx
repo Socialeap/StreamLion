@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { enterWorkspace } from "./test-workspace.js";
+import { enterWorkspace, navigateWorkspace } from "./test-workspace.js";
 import React from "react";
 import { JSDOM } from "jsdom";
 import test from "node:test";
@@ -25,7 +25,7 @@ dom.window.scrollTo = () => {};
 const { render, fireEvent, waitFor, cleanup, act } =
   await import("@testing-library/react");
 const { default: App } = await import("./App.jsx");
-const { loadWorkspace } = await import("./storage.js");
+const { loadWorkspace, saveWorkspace } = await import("./storage.js");
 const { offerUpdate } = await import("./updates.js");
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () =>
@@ -173,6 +173,100 @@ test("the header manual preserves an unfinished project and remains available fr
   fireEvent.click(ui.getByRole("button", { name: "Open provider manual" }));
   assert.ok(ui.getByRole("dialog"));
   fireEvent.click(ui.getByRole("button", { name: "Close provider manual" }));
+});
+test("reviewed confirmed project creates a Calendar event after the project save, with an independent retry", async (t) => {
+  t.after(cleanup);
+  localStorage.clear();
+  const project = {
+    id: "calendar-fixture",
+    title: "Calendar confirmation fixture",
+    reviewState: "draft",
+    startLocal: "2026-07-17T09:15",
+    endLocal: "2026-07-17T10:45",
+    timeZone: "America/New_York",
+    appointmentStatus: "proposed",
+  };
+  const workspace = await loadWorkspace();
+  await saveWorkspace({
+    ...workspace,
+    revision: (workspace.revision || 0) + 1,
+    jobs: [...workspace.jobs.filter((job) => job.id !== project.id), project],
+  });
+  let attempts = 0;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url === "/api/google/session")
+      return Response.json({
+        enabled: true,
+        connected: true,
+        bookId: "",
+        subject: "account",
+        account: "calendar@example.com",
+        calendarAvailable: true,
+        calendarConnected: true,
+      });
+    if (url === "/api/google/calendar/event") {
+      const saved = (await loadWorkspace()).jobs.find(
+        (job) => job.id === project.id,
+      );
+      assert.equal(saved.reviewState, "reviewed");
+      assert.equal(saved.appointmentStatus, "confirmed");
+      assert.deepEqual(JSON.parse(options.body), {
+        projectId: project.id,
+        title: project.title,
+        startLocal: project.startLocal,
+        endLocal: project.endLocal,
+        timeZone: project.timeZone,
+        appointmentStatus: "confirmed",
+      });
+      return ++attempts === 1
+        ? Response.json(
+            { error: "Calendar fixture temporarily unavailable." },
+            { status: 503 },
+          )
+        : Response.json({
+            result: "created",
+            link: "https://calendar.google.com/calendar/event?eid=fixture",
+          });
+    }
+    return new Response(null, { status: 404 });
+  });
+  const ui = render(<App />);
+  await enterWorkspace(ui);
+  await navigateWorkspace(ui, "Projects");
+  const edit = async () => {
+    const row = await ui.findByRole("row", {
+      name: /Calendar confirmation fixture/,
+    });
+    fireEvent.click(row.querySelector('button[title^="Edit"]'));
+  };
+  const confirm = () => {
+    fireEvent.click(
+      ui.getByRole("button", { name: /Step 9: Review and save/ }),
+    );
+    fireEvent.click(ui.getByLabelText(/I checked these details/));
+    fireEvent.click(ui.getByRole("button", { name: "Save reviewed project" }));
+  };
+  await edit();
+  confirm();
+  await ui.findByRole("heading", { name: project.title });
+  assert.equal(attempts, 0, "A proposed visit stays off the calendar");
+  await navigateWorkspace(ui, "Projects");
+  await edit();
+  fireEvent.click(
+    ui.getByRole("button", { name: /Step 5: When is the visit/ }),
+  );
+  fireEvent.change(ui.getByLabelText("Appointment status"), {
+    target: { value: "confirmed" },
+  });
+  confirm();
+  await ui.findByText("Calendar fixture temporarily unavailable.");
+  fireEvent.click(ui.getByRole("button", { name: "Retry Google Calendar" }));
+  await ui.findByText("Added to Google Calendar.");
+  assert.equal(
+    ui.getByRole("link", { name: "Open Google Calendar event" }).href,
+    "https://calendar.google.com/calendar/event?eid=fixture",
+  );
+  assert.equal(attempts, 2);
 });
 test.after(() => {
   globalThis.fetch = originalFetch;

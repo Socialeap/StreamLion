@@ -80,6 +80,8 @@ import {
   reserveFieldFileId,
   retainFieldFile,
   signOutGoogleSession,
+  addProjectToGoogleCalendar,
+  googleCalendarSettings,
 } from "./google";
 import { makeRevision, toLocalNote, validateNote } from "./workbook";
 import { legacyFields, PROJECT_FIELDS } from "./project-schema";
@@ -109,6 +111,23 @@ function requestedPage() {
     ? page
     : "";
 }
+function calendarScheduleReady(project) {
+  return (
+    project.appointmentStatus === "confirmed" &&
+    !!project.startLocal &&
+    !!project.timeZone
+  );
+}
+function calendarAttemptKey(id, schedule) {
+  return JSON.stringify([
+    googleAccount(),
+    id,
+    schedule.startLocal,
+    schedule.endLocal || "",
+    schedule.timeZone,
+  ]);
+}
+
 export default function App() {
   const entryPage = useRef(requestedPage());
   const newerVersion = useSyncExternalStore(subscribeUpdate, updateReady);
@@ -142,6 +161,10 @@ export default function App() {
   const [restoreError, setRestoreError] = useState("");
   const [workspaceAccessRequired, setWorkspaceAccessRequired] = useState(false);
   const [checkingConnection, setCheckingConnection] = useState(true);
+  const [calendarAttempt, setCalendarAttempt] = useState(null);
+  const [calendarReturn] = useState(() =>
+    new URLSearchParams(window.location.search).get("calendar"),
+  );
   const [welcomeOpen, setWelcomeOpen] = useState(
     () =>
       !requestedPage() &&
@@ -269,7 +292,8 @@ export default function App() {
       );
       setPage("Connections");
     }
-    if (result) window.history.replaceState(null, "", window.location.pathname);
+    if (result || calendarReturn)
+      window.history.replaceState(null, "", window.location.pathname);
     restoreConnection();
     return () => {
       restoreEpoch.current++;
@@ -584,6 +608,22 @@ export default function App() {
       setSyncBusy(false);
     }
   }
+  async function addCalendarEvent(id, schedule) {
+    if (!googleCalendarSettings().connected || !calendarScheduleReady(schedule))
+      return;
+    const key = calendarAttemptKey(id, schedule);
+    setCalendarAttempt({ key, busy: true });
+    try {
+      const result = await addProjectToGoogleCalendar(id, schedule);
+      setCalendarAttempt((attempt) =>
+        attempt?.key === key ? { key, ...result } : attempt,
+      );
+    } catch (e) {
+      setCalendarAttempt((attempt) =>
+        attempt?.key === key ? { key, error: e.message } : attempt,
+      );
+    }
+  }
   async function retryPending() {
     const op = pending.current;
     if (!op) return;
@@ -623,6 +663,8 @@ export default function App() {
         setSelected(op.revision.recordId);
         setEditing(null);
         setPage("Project home");
+        if (op.revision.reviewState === "reviewed")
+          void addCalendarEvent(op.revision.recordId, op.revision);
       } else {
         if (
           current.current.notes.some(
@@ -712,6 +754,7 @@ export default function App() {
     if (reviewed) {
       setEditing(null);
       setPage("Project home");
+      void addCalendarEvent(id, fields);
     } else {
       setEditing((previous) =>
         previous
@@ -1347,6 +1390,22 @@ export default function App() {
           <ProjectHome
             key={`${bookId || "local"}:${active.id}`}
             project={active}
+            calendar={
+              active.reviewState === "reviewed" &&
+              calendarScheduleReady(active) &&
+              googleCalendarSettings().available
+                ? {
+                    connected: googleCalendarSettings().connected,
+                    attempt:
+                      calendarAttempt?.key ===
+                      calendarAttemptKey(active.id, active)
+                        ? calendarAttempt
+                        : null,
+                    onAdd: () => addCalendarEvent(active.id, active),
+                    onConnect: () => navigate("Connections"),
+                  }
+                : null
+            }
             notes={workspace.notes}
             scope={active.deviceOnly ? "local" : bookId}
             connected={!!remote && hasGoogleSession()}
@@ -1571,6 +1630,7 @@ export default function App() {
             )}
             <Connections
               accountPage={page === "Account"}
+              calendarReturn={calendarReturn}
               bookId={bookId}
               googleConnected={!!remote && hasGoogleSession()}
               recordStatus={status}

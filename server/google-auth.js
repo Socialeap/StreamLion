@@ -13,11 +13,18 @@ import {
   workspacePreferencesReady,
 } from "./account-workspace.js";
 import { managedAppend } from "./coordination-engine.js";
+import {
+  CALENDAR_SCOPE,
+  insertProjectCalendarEvent,
+  projectCalendarEvent,
+} from "./google-calendar.js";
 const SESSION = "__Host-streamlion-session";
 const WORKSPACE = "__Host-streamlion-workspace";
 const FLOW = "__Host-streamlion-oauth";
 const SCOPE = "openid email https://www.googleapis.com/auth/drive.file";
 const MAX_AGE = 90 * 86400;
+const hasCalendarScope = (scope) =>
+  typeof scope === "string" && scope.split(/\s+/).includes(CALENDAR_SCOPE);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const random = () => b64(crypto.getRandomValues(new Uint8Array(32)));
@@ -239,6 +246,7 @@ export async function accessToken(env, row) {
       {
         accessToken: data.access_token,
         refreshToken: data.refresh_token || credentials.refreshToken,
+        ...(credentials.calendar && { calendar: credentials.calendar }),
         expiresAt: Date.now() + Number(data.expires_in) * 1000,
       },
       row.session_hash,
@@ -268,6 +276,53 @@ export async function accessToken(env, row) {
     refreshing.delete(row.session_hash);
   }
 }
+async function updateSessionCredentials(env, row, credentials) {
+  const encrypted = await seal(env, credentials, row.session_hash);
+  const result = await env.GOOGLE_SESSIONS.prepare(
+    "UPDATE streamlion_google_sessions_v1 SET credentials = ? WHERE session_hash = ? AND credentials = ? AND expires_at > ?",
+  )
+    .bind(encrypted, row.session_hash, row.credentials, Date.now())
+    .run();
+  return result.meta.changes > 0;
+}
+
+async function calendarAccessToken(env, row) {
+  const credentials = await unseal(env, row.credentials, row.session_hash);
+  const calendar = credentials.calendar;
+  if (!calendar) return null;
+  if (calendar.expiresAt > Date.now() + 60000) return calendar.accessToken;
+  const response = await tokenExchange(env, {
+    grant_type: "refresh_token",
+    refresh_token: calendar.refreshToken,
+  });
+  const tokens = await response.json();
+  if (
+    tokens.error === "invalid_grant" ||
+    (response.ok && tokens.scope != null && !hasCalendarScope(tokens.scope))
+  ) {
+    delete credentials.calendar;
+    await updateSessionCredentials(env, row, credentials);
+    return null;
+  }
+  if (
+    !response.ok ||
+    !tokens.access_token ||
+    !Number.isFinite(Number(tokens.expires_in)) ||
+    Number(tokens.expires_in) <= 0
+  )
+    throw new Error("temporary");
+  const updated = await updateSessionCredentials(env, row, {
+    ...credentials,
+    calendar: {
+      accessToken: tokens.access_token,
+      refreshToken: tokens.refresh_token || calendar.refreshToken,
+      expiresAt: Date.now() + Number(tokens.expires_in) * 1000,
+    },
+  });
+  if (!updated) throw new Error("temporary");
+  return tokens.access_token;
+}
+
 export function upstreamURL(service, path, method) {
   // Fixed Google hosts, narrow operations, no caller-controlled URL/redirect.
   if (typeof path !== "string" || path.length > 12000 || /[\\#\r\n]/.test(path))
@@ -393,8 +448,13 @@ export async function handleGoogle({ request, env, params }) {
   if (!googleConfigurationReady(env))
     return json({ error: "Google connection setup is incomplete." }, 503);
   let callbackStage = "token_exchange";
+  let calendarFlow = false;
+  const calendarReturn = (result, cookies = []) =>
+    redirect(origin(env) + "/?page=Connections&calendar=" + result, cookies);
   const failed = (reason, cookies = []) =>
-    redirect(origin(env) + "/?google=failed&reason=" + reason, cookies);
+    calendarFlow
+      ? calendarReturn("failed", cookies)
+      : redirect(origin(env) + "/?google=failed&reason=" + reason, cookies);
   try {
     if (url.origin !== origin(env))
       return json(
@@ -434,6 +494,12 @@ export async function handleGoogle({ request, env, params }) {
       if (!stamp) throw new Error("configuration");
       if (request.headers.get("Sec-Fetch-Site") === "cross-site")
         return json({ error: "Open StreamLion to connect." }, 403);
+      const calendar = url.searchParams.get("feature") === "calendar";
+      const current =
+        calendar && env.ENABLE_GOOGLE_CALENDAR === "true"
+          ? await getSession(request, env)
+          : null;
+      if (calendar && !current) return calendarReturn("failed");
       const verifier = random(),
         state = random();
       const adminNonce =
@@ -446,7 +512,8 @@ export async function handleGoogle({ request, env, params }) {
         {
           verifier,
           state,
-          adminNonce,
+          adminNonce: calendar ? null : adminNonce,
+          ...(calendar && { calendarSession: current.session_hash }),
           expiresAt: Date.now() + 600000,
           returnTo: googleReturnPath(url.searchParams.get("returnTo"), env),
         },
@@ -457,13 +524,14 @@ export async function handleGoogle({ request, env, params }) {
         client_id: env.VITE_GOOGLE_CLIENT_ID,
         redirect_uri: origin(env) + "/api/google/callback",
         response_type: "code",
-        scope: SCOPE,
+        scope: calendar ? "openid email " + CALENDAR_SCOPE : SCOPE,
+        ...(calendar && { login_hint: current.google_subject }),
         access_type: "offline",
         prompt: "consent select_account",
         state,
         code_challenge: await hash(verifier),
         code_challenge_method: "S256",
-        ...(adminNonce
+        ...(adminNonce && !calendar
           ? {
               nonce: adminNonce,
               claims: JSON.stringify({
@@ -485,13 +553,25 @@ export async function handleGoogle({ request, env, params }) {
       } catch {
         return redirect(origin(env) + "/?google=expired", [clearFlow]);
       }
+      calendarFlow = !!flow.calendarSession;
       if (flow.expiresAt < Date.now())
-        return redirect(origin(env) + "/?google=expired", [clearFlow]);
+        return calendarFlow
+          ? calendarReturn("failed", [clearFlow])
+          : redirect(origin(env) + "/?google=expired", [clearFlow]);
       if (flow.state !== url.searchParams.get("state"))
         // Another tab may own the current flow; reject without clearing it.
         return failed("state_mismatch");
       if (url.searchParams.has("error"))
-        return redirect(origin(env) + "/?google=cancelled", [clearFlow]);
+        return calendarFlow
+          ? calendarReturn("cancelled", [clearFlow])
+          : redirect(origin(env) + "/?google=cancelled", [clearFlow]);
+      if (
+        calendarFlow &&
+        (env.ENABLE_GOOGLE_CALENDAR !== "true" ||
+          (await getSession(request, env))?.session_hash !==
+            flow.calendarSession)
+      )
+        return failed("account_check", [clearFlow]);
       const response = await tokenExchange(env, {
         grant_type: "authorization_code",
         code: url.searchParams.get("code") || "",
@@ -508,14 +588,17 @@ export async function handleGoogle({ request, env, params }) {
               : "token_exchange",
           [clearFlow],
         );
+      if (calendarFlow && !hasCalendarScope(tokens.scope))
+        return calendarReturn("cancelled", [clearFlow]);
       if (!tokens.refresh_token) return failed("offline_access", [clearFlow]);
       if (
         !tokens.access_token ||
         !Number.isFinite(Number(tokens.expires_in)) ||
         Number(tokens.expires_in) <= 0 ||
-        !tokens.scope
-          ?.split(" ")
-          .includes("https://www.googleapis.com/auth/drive.file")
+        (!calendarFlow &&
+          !tokens.scope
+            ?.split(" ")
+            .includes("https://www.googleapis.com/auth/drive.file"))
       )
         return failed("token_response", [clearFlow]);
       callbackStage = "account_check";
@@ -535,6 +618,27 @@ export async function handleGoogle({ request, env, params }) {
         return failed("account_check", [clearFlow]);
       callbackStage = "session_save";
       const previous = await getSession(request, env);
+      if (calendarFlow) {
+        if (
+          previous?.session_hash !== flow.calendarSession ||
+          previous.google_subject !== identity.sub
+        )
+          return failed("account_check", [clearFlow]);
+        const credentials = await unseal(
+          env,
+          previous.credentials,
+          previous.session_hash,
+        );
+        const updated = await updateSessionCredentials(env, previous, {
+          ...credentials,
+          calendar: {
+            accessToken: tokens.access_token,
+            refreshToken: tokens.refresh_token,
+            expiresAt: Date.now() + Number(tokens.expires_in) * 1000,
+          },
+        });
+        return calendarReturn(updated ? "connected" : "failed", [clearFlow]);
+      }
       const id = random(),
         sessionHash = await hash(id);
       const encrypted = await seal(
@@ -639,6 +743,10 @@ export async function handleGoogle({ request, env, params }) {
     if (route === "session" && request.method === "GET") {
       if (!row) return json({ enabled: true, connected: false });
       await accessToken(env, row);
+      if (env.ENABLE_GOOGLE_CALENDAR === "true") {
+        row = await getSession(request, env);
+        if (!row) return json({ enabled: true, connected: false });
+      }
       let recovery;
       if (
         (!row.workbook_id || !row.folder_id) &&
@@ -662,6 +770,12 @@ export async function handleGoogle({ request, env, params }) {
         subject: row.google_subject,
         bookId: row.workbook_id,
         folderId: row.folder_id,
+        ...(env.ENABLE_GOOGLE_CALENDAR === "true" && {
+          calendarAvailable: true,
+          calendarConnected: !!(
+            await unseal(env, row.credentials, row.session_hash)
+          ).calendar,
+        }),
         ...(recovery ? { workbookRecovery: recovery } : {}),
       });
       // Deliver recovery metadata before sign-out is offered, so a lost
@@ -742,6 +856,18 @@ export async function handleGoogle({ request, env, params }) {
       response.headers.append("Set-Cookie", setCookie(WORKSPACE, "", 0));
       return response;
     }
+    if (route === "calendar/disable" && request.method === "POST") {
+      const credentials = await unseal(env, row.credentials, row.session_hash);
+      delete credentials.calendar;
+      return (await updateSessionCredentials(env, row, credentials))
+        ? json({ calendarConnected: false })
+        : json(
+            {
+              error: "Google connection changed. Refresh before trying again.",
+            },
+            409,
+          );
+    }
     // Sign-in/status/disconnect stay accessible so unpaid buyers can authenticate
     // and restore a purchase. Every server-backed workspace operation is gated.
     if (
@@ -759,6 +885,66 @@ export async function handleGoogle({ request, env, params }) {
         { error: "Purchase StreamLion or restore your purchase to continue." },
         402,
       );
+    if (route === "calendar/event" && request.method === "POST") {
+      if (env.ENABLE_GOOGLE_CALENDAR !== "true")
+        return json({ error: "Google Calendar is unavailable." }, 503);
+      const body = await limitedBody(request, 4096);
+      let event;
+      try {
+        event = await projectCalendarEvent(JSON.parse(decoder.decode(body)));
+      } catch (e) {
+        return json(
+          {
+            error:
+              e instanceof SyntaxError
+                ? "Invalid calendar request."
+                : e.message,
+          },
+          400,
+        );
+      }
+      const token = await calendarAccessToken(env, row);
+      if (!token)
+        return json(
+          {
+            error: "Connect Google Calendar in StreamLion first.",
+            calendarConnected: false,
+          },
+          403,
+        );
+      const result = await insertProjectCalendarEvent(
+        event,
+        async (url, options) => {
+          const latest = await getSession(request, env);
+          if (
+            !latest ||
+            (await unseal(env, latest.credentials, latest.session_hash))
+              .calendar?.accessToken !== token
+          )
+            throw Object.assign(
+              new Error(
+                "Google Calendar connection changed. Refresh before retrying.",
+              ),
+              { status: 409 },
+            );
+          const capacity = await reserveGoogleRequest(
+            env.GOOGLE_SESSIONS,
+            row.google_subject,
+            options.method,
+          );
+          if (!capacity.allowed)
+            throw Object.assign(
+              new Error("Google Calendar is busy. Wait a moment, then retry."),
+              { status: 429 },
+            );
+          return googleFetch(url, {
+            ...options,
+            headers: { ...options.headers, Authorization: "Bearer " + token },
+          });
+        },
+      );
+      return json(result.value, result.status);
+    }
     if (["workbook", "folder"].includes(route) && request.method === "POST") {
       const isFolder = route === "folder";
       const body = await limitedBody(request, 4096);

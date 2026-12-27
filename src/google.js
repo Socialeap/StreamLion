@@ -242,6 +242,53 @@ async function sessionRequest(path, options = {}) {
   }
   return response;
 }
+export function googleCalendarSettings() {
+  return {
+    available: persistentSession?.calendarAvailable === true,
+    connected: persistentSession?.calendarConnected === true,
+  };
+}
+
+export function connectGoogleCalendar() {
+  window.location.assign("/api/google/start?feature=calendar");
+}
+
+export async function disableGoogleCalendar() {
+  const response = await sessionRequest("calendar/disable", { method: "POST" });
+  if (!response.ok)
+    throw new Error(
+      "Could not turn off Calendar. Refresh Connections and retry.",
+    );
+  persistentSession = { ...persistentSession, calendarConnected: false };
+}
+
+export async function addProjectToGoogleCalendar(id, schedule) {
+  const response = await sessionRequest("calendar/event", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      projectId: id,
+      title: schedule.title,
+      startLocal: schedule.startLocal,
+      endLocal: schedule.endLocal,
+      timeZone: schedule.timeZone,
+      appointmentStatus: schedule.appointmentStatus,
+    }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (data.calendarConnected === false && persistentSession)
+    persistentSession = { ...persistentSession, calendarConnected: false };
+  if (
+    !response.ok ||
+    !["created", "existing", "different"].includes(data.result)
+  )
+    throw new Error(
+      data.error ||
+        "Google Calendar hasn’t confirmed the event. You can try again.",
+    );
+  return data;
+}
+
 export async function rememberGoogleWorkbook(bookId) {
   if (!persistentSession) return;
   const response = await sessionRequest("workbook", {

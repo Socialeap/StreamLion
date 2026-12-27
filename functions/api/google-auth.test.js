@@ -105,7 +105,7 @@ function fixture() {
   ) {
     return handleGoogle({
       env,
-      params: { path: [route] },
+      params: { path: route.split("?")[0].split("/") },
       request: new Request("https://app.example/api/google/" + route, {
         method,
         headers: {
@@ -1330,5 +1330,172 @@ test("temporary owner workspace QA allows Picker access only while its server gr
   assert.equal(
     f.db.prepare("SELECT COUNT(*) n FROM streamlion_purchases_v1").get().n,
     0,
+  );
+});
+
+test("Calendar consent is optional and pinned to the signed-in session and exact Google account", async (t) => {
+  const f = fixture();
+  const id = await f.session();
+  const other = await f.session({ id: "b".repeat(43) });
+  f.env.ENABLE_GOOGLE_CALENDAR = "true";
+  const scope = "https://www.googleapis.com/auth/calendar.events.owned";
+  const start = await f.request("start?feature=calendar", { cookie: id });
+  const oauth = new URL(start.headers.get("Location"));
+  assert.equal(oauth.searchParams.get("scope"), "openid email " + scope);
+  assert.equal(oauth.searchParams.get("login_hint"), "account-a");
+  const flow = start.headers.getSetCookie()[0].split(";")[0];
+  const callback = (session = id) =>
+    handleGoogle({
+      env: f.env,
+      params: { path: ["callback"] },
+      request: new Request(
+        "https://app.example/api/google/callback?code=fixture&state=" +
+          oauth.searchParams.get("state"),
+        {
+          headers: { Cookie: flow + "; __Host-streamlion-session=" + session },
+        },
+      ),
+    });
+  let subject = "wrong-account";
+  let consent = "openid email";
+  const fetchMock = t.mock.method(globalThis, "fetch", async (url) =>
+    Response.json(
+      String(url).includes("/token")
+        ? {
+            access_token: "calendar-token",
+            refresh_token: "calendar-refresh",
+            expires_in: 3600,
+            scope: consent,
+          }
+        : { sub: subject, email: "provider@example.com", email_verified: true },
+    ),
+  );
+  assert.match(
+    (await callback(other)).headers.get("Location"),
+    /calendar=failed/,
+  );
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.match(
+    (await callback()).headers.get("Location"),
+    /calendar=cancelled/,
+  );
+  consent += " " + scope;
+  assert.match((await callback()).headers.get("Location"), /calendar=failed/);
+  assert.equal(
+    (await (await f.request("session", { cookie: id })).json())
+      .calendarConnected,
+    false,
+  );
+  subject = "account-a";
+  assert.match(
+    (await callback()).headers.get("Location"),
+    /calendar=connected/,
+  );
+  const row = f.db
+    .prepare(
+      "SELECT * FROM streamlion_google_sessions_v1 WHERE session_hash = ?",
+    )
+    .get(await hash(id));
+  const credentials = await unseal(f.env, row.credentials, row.session_hash);
+  assert.equal(credentials.accessToken, "synthetic-access");
+  assert.equal(credentials.calendar.accessToken, "calendar-token");
+  const info = await (await f.request("session", { cookie: id })).json();
+  assert.equal(info.calendarConnected, true);
+  assert.equal(info.bookId, "book-a");
+  assert(!JSON.stringify(info).includes("calendar-token"));
+});
+
+test("Calendar creates one private event, verifies duplicate retries and stops after opt-out", async (t) => {
+  const f = fixture();
+  f.env.ENABLE_GOOGLE_CALENDAR = "true";
+  const id = await f.session();
+  const row = f.db.prepare("SELECT * FROM streamlion_google_sessions_v1").get();
+  const credentials = await unseal(f.env, row.credentials, row.session_hash);
+  credentials.calendar = {
+    accessToken: "calendar-token",
+    refreshToken: "calendar-refresh",
+    expiresAt: Date.now() - 1000,
+  };
+  f.db
+    .prepare("UPDATE streamlion_google_sessions_v1 SET credentials = ?")
+    .run(await seal(f.env, credentials, row.session_hash));
+  let saved;
+  const fetchMock = t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url === "https://oauth2.googleapis.com/token") {
+      assert.equal(options.body.get("refresh_token"), "calendar-refresh");
+      return Response.json({
+        access_token: "renewed-calendar-token",
+        expires_in: 3600,
+      });
+    }
+    assert.equal(
+      options.headers.Authorization,
+      "Bearer renewed-calendar-token",
+    );
+    const path =
+      "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+    if (options.method === "GET") {
+      assert.equal(url, path + "/" + saved.id);
+      return Response.json(saved);
+    }
+    assert.equal(url, path);
+    const event = JSON.parse(options.body);
+    if (saved) {
+      assert.equal(event.id, saved.id);
+      return Response.json({}, { status: 409 });
+    }
+    assert.equal(event.start.dateTime, "2026-07-17T13:15:00.000Z");
+    assert.equal(event.start.timeZone, "America/New_York");
+    assert.equal(event.visibility, "private");
+    assert.equal(event.attendees, undefined);
+    saved = {
+      ...event,
+      htmlLink: "https://www.google.com/calendar/event?eid=fixture",
+    };
+    return Response.json(saved);
+  });
+  const visit = {
+    projectId: "fixture-project",
+    title: "Fixture",
+    timeZone: "America/New_York",
+    startLocal: "2026-07-17T09:15",
+    appointmentStatus: "confirmed",
+  };
+  const send = (fields = {}) =>
+    f.request("calendar/event", {
+      method: "POST",
+      cookie: id,
+      body: JSON.stringify({ ...visit, ...fields }),
+    });
+  assert.equal((await send({ appointmentStatus: "proposed" })).status, 400);
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal((await (await send()).json()).result, "created");
+  assert.equal((await (await send()).json()).result, "existing");
+  assert.equal(
+    (await (await send({ startLocal: "2026-07-17T12:15" })).json()).result,
+    "different",
+  );
+  assert.equal(
+    (
+      await f.request("calendar/disable", {
+        method: "POST",
+        cookie: id,
+        account: "wrong",
+      })
+    ).status,
+    401,
+  );
+  assert.equal(
+    (await f.request("calendar/disable", { method: "POST", cookie: id }))
+      .status,
+    200,
+  );
+  const countAfterDisable = fetchMock.mock.callCount();
+  assert.equal((await send()).status, 403);
+  assert.equal(fetchMock.mock.callCount(), countAfterDisable);
+  assert.equal(
+    (await (await f.request("session", { cookie: id })).json())
+      .calendarConnected,
+    false,
   );
 });
