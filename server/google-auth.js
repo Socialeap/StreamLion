@@ -1,5 +1,5 @@
 import { ADMIN_ENTRY_PATH } from "../src/admin-entry.js";
-import { observeAccount } from "./admin-data.js";
+import { observeAccount, OWNER_EMAIL } from "./admin-data.js";
 import { completeAdminSignin } from "./admin-auth.js";
 import { base64url as b64, base64urlBytes as unb64 } from "./base64.js";
 import { FOLDER_MIME } from "../src/drive-folders.js";
@@ -160,6 +160,26 @@ export async function getSession(request, env) {
   }
   return row;
 }
+async function ownerCalendarAvailable(env, session) {
+  if (
+    env.ENABLE_GOOGLE_CALENDAR !== "owner-only" ||
+    session?.email !== OWNER_EMAIL ||
+    !session.google_subject
+  )
+    return false;
+  try {
+    const owner = await env.GOOGLE_SESSIONS.prepare(
+      "SELECT 1 AS allowed FROM streamlion_admin_owners_v1 o JOIN streamlion_admin_policy_v1 p ON p.mode=o.mode WHERE o.mode='live' AND o.google_subject=? AND o.email=? AND o.enabled=1 AND p.enabled=1",
+    )
+      .bind(session.google_subject, OWNER_EMAIL)
+      .first();
+    return owner?.allowed === 1;
+  } catch {
+    // Missing or unavailable enrollment must keep Calendar closed.
+    return false;
+  }
+}
+
 export async function recoverGoogleWorkspace(env, row) {
   return restoreAccountWorkspace(
     env.GOOGLE_SESSIONS,
@@ -496,10 +516,10 @@ export async function handleGoogle({ request, env, params }) {
         return json({ error: "Open StreamLion to connect." }, 403);
       const calendar = url.searchParams.get("feature") === "calendar";
       const current =
-        calendar && env.ENABLE_GOOGLE_CALENDAR === "true"
+        calendar && env.ENABLE_GOOGLE_CALENDAR === "owner-only"
           ? await getSession(request, env)
           : null;
-      if (calendar && !current) return calendarReturn("failed");
+      if (calendar && !(await ownerCalendarAvailable(env, current))) return calendarReturn("failed");
       const verifier = random(),
         state = random();
       const adminNonce =
@@ -565,13 +585,14 @@ export async function handleGoogle({ request, env, params }) {
         return calendarFlow
           ? calendarReturn("cancelled", [clearFlow])
           : redirect(origin(env) + "/?google=cancelled", [clearFlow]);
-      if (
-        calendarFlow &&
-        (env.ENABLE_GOOGLE_CALENDAR !== "true" ||
-          (await getSession(request, env))?.session_hash !==
-            flow.calendarSession)
-      )
-        return failed("account_check", [clearFlow]);
+      if (calendarFlow) {
+        const current = await getSession(request, env);
+        if (
+          current?.session_hash !== flow.calendarSession ||
+          !(await ownerCalendarAvailable(env, current))
+        )
+          return failed("account_check", [clearFlow]);
+      }
       const response = await tokenExchange(env, {
         grant_type: "authorization_code",
         code: url.searchParams.get("code") || "",
@@ -621,7 +642,9 @@ export async function handleGoogle({ request, env, params }) {
       if (calendarFlow) {
         if (
           previous?.session_hash !== flow.calendarSession ||
-          previous.google_subject !== identity.sub
+          previous.google_subject !== identity.sub ||
+          identity.email !== OWNER_EMAIL ||
+          !(await ownerCalendarAvailable(env, previous))
         )
           return failed("account_check", [clearFlow]);
         const credentials = await unseal(
@@ -743,7 +766,7 @@ export async function handleGoogle({ request, env, params }) {
     if (route === "session" && request.method === "GET") {
       if (!row) return json({ enabled: true, connected: false });
       await accessToken(env, row);
-      if (env.ENABLE_GOOGLE_CALENDAR === "true") {
+      if (env.ENABLE_GOOGLE_CALENDAR === "owner-only" && row.email === OWNER_EMAIL) {
         row = await getSession(request, env);
         if (!row) return json({ enabled: true, connected: false });
       }
@@ -770,7 +793,7 @@ export async function handleGoogle({ request, env, params }) {
         subject: row.google_subject,
         bookId: row.workbook_id,
         folderId: row.folder_id,
-        ...(env.ENABLE_GOOGLE_CALENDAR === "true" && {
+        ...((await ownerCalendarAvailable(env, row)) && {
           calendarAvailable: true,
           calendarConnected: !!(
             await unseal(env, row.credentials, row.session_hash)
@@ -857,6 +880,8 @@ export async function handleGoogle({ request, env, params }) {
       return response;
     }
     if (route === "calendar/disable" && request.method === "POST") {
+      if (!(await ownerCalendarAvailable(env, row)))
+        return json({ error: "Google Calendar is unavailable." }, 403);
       const credentials = await unseal(env, row.credentials, row.session_hash);
       delete credentials.calendar;
       return (await updateSessionCredentials(env, row, credentials))
@@ -886,8 +911,8 @@ export async function handleGoogle({ request, env, params }) {
         402,
       );
     if (route === "calendar/event" && request.method === "POST") {
-      if (env.ENABLE_GOOGLE_CALENDAR !== "true")
-        return json({ error: "Google Calendar is unavailable." }, 503);
+      if (!(await ownerCalendarAvailable(env, row)))
+        return json({ error: "Google Calendar is unavailable." }, 403);
       const body = await limitedBody(request, 4096);
       let event;
       try {
@@ -918,6 +943,7 @@ export async function handleGoogle({ request, env, params }) {
           const latest = await getSession(request, env);
           if (
             !latest ||
+            !(await ownerCalendarAvailable(env, latest)) ||
             (await unseal(env, latest.credentials, latest.session_hash))
               .calendar?.accessToken !== token
           )

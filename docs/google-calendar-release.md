@@ -28,8 +28,10 @@ individually from their project home.
 - Verify the approved merged SHA before Cloudflare release. Ship the Pages
   Functions and frontend from that source. Keep `ENABLE_GOOGLE_CALENDAR` unset
   until Google setup, privacy copy and production activation are approved. Set
-  it to `true` on the authorized Pages environment only when the feature is
-  ready to expose. Remove the flag to disable the route and hide the controls.
+  it to `owner-only` for the consent demo. The live owner enrollment and verified
+  Google session must match. Other users cannot start consent or create events.
+  Remove the flag to disable Calendar for everyone. A separate reviewed release
+  is required for broader access after Google approves the scope.
 - Verify the served revision and both privacy routes. In an authorized test
   account on the deployed origin, connect Calendar, save a synthetic confirmed
   visit in a different time zone from the device, and check the exact start,
