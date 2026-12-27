@@ -210,9 +210,12 @@ export default function App() {
   }, []);
   const restoreEpoch = useRef(0);
   const editorOpen = !!editing;
+  const scrollPageToTop = useCallback((behavior = "instant") => {
+    pageRoot.current?.scrollTo?.({ top: 0, left: 0, behavior });
+  }, []);
   useEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-  }, [page, editorOpen]);
+    scrollPageToTop();
+  }, [page, editorOpen, scrollPageToTop]);
   async function restoreConnection() {
     const epoch = ++restoreEpoch.current;
     setCheckingConnection(true);
@@ -1165,7 +1168,9 @@ export default function App() {
       />
     );
   const workspaceContent = (
-    <div className={`app${page === "Ask" && !editing ? " app-ask" : ""}`}>
+    <div
+      className={`app workspace-app${page === "Ask" && !editing ? " app-ask" : ""}`}
+    >
       <AppHeader
         account={googleAccount()}
         connected={hasGoogleSession()}
@@ -1310,6 +1315,7 @@ export default function App() {
             defaults={providerDefaults(profile)}
             usualDeliverables={profile?.deliverables}
             onSave={saveProject}
+            onScrollToTop={scrollPageToTop}
             onCancel={() => {
               refreshDrafts();
               setEditing(null);
@@ -1668,19 +1674,21 @@ export default function App() {
           </>
         )}
       </main>
-      {pageSections.length > 2 ? (
-        <SectionNavigation
-          sections={pageSections}
-          onHome={() => navigate("Projects")}
-          disabled={disabled}
-        />
-      ) : (
-        <BottomNavigation
-          page={page}
-          onNavigate={navigate}
-          disabled={disabled}
-        />
-      )}
+      <footer className="workspace-footer">
+        {pageSections.length > 2 ? (
+          <SectionNavigation
+            sections={pageSections}
+            onHome={() => navigate("Projects")}
+            disabled={disabled}
+          />
+        ) : (
+          <BottomNavigation
+            page={page}
+            onNavigate={navigate}
+            disabled={disabled}
+          />
+        )}
+      </footer>
     </div>
   );
   return <LicenseGate>{workspaceContent}</LicenseGate>;

@@ -332,6 +332,18 @@
   backdrop-filter: blur(20px);
   box-shadow: var(--shadow-floating);
 }
+.workspace-footer {
+  min-width: 0;
+  padding: 8px max(10px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.workspace-footer > .workspace-bottom-nav {
+  position: static;
+  width: min(620px, 100%);
+  box-shadow: none;
+}
 .workspace-bottom-nav > :is(button, a) {
   border-radius: 18px;
   font-weight: 800;
