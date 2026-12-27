@@ -1326,10 +1326,14 @@ section[aria-label="Saved measurement batches"], .home-section, .empty {
     align-self: stretch;
     box-sizing: border-box;
     width: 100%;
+    max-width: none;
     height: auto;
     min-height: 0;
     overflow: auto;
     padding-bottom: 24px;
+    /* Keep the existing content width without ending the scroll area at its edges. */
+    padding-inline: max(clamp(14px, 4vw, 48px), (100% - 1104px) / 2, env(safe-area-inset-left))
+      max(clamp(14px, 4vw, 48px), (100% - 1104px) / 2, env(safe-area-inset-right));
     scroll-padding-block: 12px;
   }
   .workspace-app [id*="section-"] {
