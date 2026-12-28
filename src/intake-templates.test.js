@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   reviseIntakeTemplate,
   selectedIntakeTemplate,
@@ -12,6 +13,9 @@ import {
   readiness,
   clientView,
 } from "./client-workflow.js";
+import { parseIntake } from "./project-schema.js";
+import { appendReviewedTasks, suggestTasks } from "./brief-tasks.js";
+import { beforeLeaving, readWorkflow, reusableFields } from "./workflow.js";
 const template = (config = INTAKE_PRESETS[0]) =>
   reviseIntakeTemplate(
     null,
@@ -44,6 +48,98 @@ const change = (job, action, fields, role = "client") =>
     { role },
     3000 + job.revision,
   );
+test("construction photography intake and practice drafts support two visits at one site", () => {
+  const preset = INTAKE_PRESETS.find(
+    ({ name }) => name === "Construction Progress Photography",
+  );
+  assert.ok(preset);
+  const job = jobFor(template(preset));
+  const missing = readiness(job).map((item) => item.field);
+  for (const field of [
+    "address",
+    "contact1Name",
+    "contact1Phone",
+    "proposedTimes",
+  ]) {
+    assert.ok(missing.includes(field), `Missing required field: ${field}`);
+  }
+
+  const [baseline, followUp] = [1, 2].map((visit) => ({
+    id: `practice-visit-${visit}`,
+    ...parseIntake(
+      readFileSync(
+        new URL(
+          `../fixtures/construction-progress-visit-${visit}.json`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    ),
+  }));
+  for (const project of [baseline, followUp]) {
+    assert.equal(project.city, "New York");
+    assert.equal(project.timeZone, "America/New_York");
+    for (const field of [
+      "address",
+      "contact1Phone",
+      "startLocal",
+      "appointmentStatus",
+      "agreedFee",
+    ]) {
+      assert.equal(
+        project[field],
+        "",
+        `Practice draft must leave ${field} blank`,
+      );
+    }
+  }
+
+  const viewpointTasks = (project) =>
+    appendReviewedTasks([], {
+      text: "",
+      sourceName: "Pasted brief",
+      reviewed: true,
+      suggestions: suggestTasks({ project }).filter(
+        ({ source }) => source.field === "deliverables",
+      ),
+    });
+  const baselineItems = viewpointTasks(baseline);
+  assert.ok(baselineItems.every(({ kind }) => kind === "capture"));
+  baselineItems[0].state = "done";
+  baselineItems[0].evidence = ["practice-photo"];
+  const repeat = {
+    ...followUp,
+    ...reusableFields(baseline),
+    deliverables: baselineItems.map(({ label }) => label).join("\n"),
+  };
+  const followUpItems = viewpointTasks(repeat);
+  const labels = baselineItems.map(({ label }) => label);
+  assert.equal(labels.length, 4);
+  assert.deepEqual(
+    followUpItems.map(({ label }) => label),
+    labels,
+  );
+  assert.deepEqual(
+    viewpointTasks(followUp).map(({ label }) => label),
+    labels,
+  );
+  assert.ok(
+    followUpItems.every(
+      ({ state, evidence }) => state === "todo" && evidence.length === 0,
+    ),
+  );
+
+  const plan = readWorkflow([], repeat);
+  plan.requirements = followUpItems;
+  plan.requirements[0].state = "blocked";
+  plan.requirements[0].reason = "Original viewpoint fenced off";
+  assert.ok(
+    beforeLeaving(repeat, plan, []).some(
+      ({ state, detail }) =>
+        state === "blocked" && detail === "Original viewpoint fenced off",
+    ),
+  );
+});
 test("saved versions are immutable request defaults, including a retry after the service changes", () => {
   const first = template(),
     olderJob = jobFor(first);
