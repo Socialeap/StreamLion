@@ -510,13 +510,24 @@ test("a provider creates an invitation with the selected saved service version",
   assert.deepEqual(calls[0].template, { id: record.id, version: 1 });
   assert.equal(calls[0].config, undefined);
 });
-test("New Project opens a private client request with the project template already selected", async (t) => {
+test("New Project retains the private request template through Google sign-in", async (t) => {
   t.after(cleanup);
+  t.after(() => window.sessionStorage.clear());
   window.history.replaceState(
     null,
     "",
     "/api/client-requests?projectTemplate=construction-progress-photography-v1",
   );
+  const signedOut = render(
+    <Portal
+      api={async () => {
+        throw accessError(401, "Sign in with Google.");
+      }}
+    />,
+  );
+  await signedOut.findByRole("link", { name: "Sign in with Google" });
+  signedOut.unmount();
+  window.history.replaceState(null, "", "/api/client-requests");
   const base = providerAPI(fixture());
   const calls = [];
   const ui = render(
@@ -550,6 +561,10 @@ test("New Project opens a private client request with the project template alrea
   assert.equal(calls[0].preset, "construction-progress-photography-v1");
   assert.notEqual(calls[0].publicForm, true);
   assert.equal(calls[0].email, "practice@example.com");
+  assert.equal(
+    window.sessionStorage.getItem("streamlion-pending-client-template"),
+    null,
+  );
 });
 test("conditional service questions respond to unsaved answers without deleting hidden wording", async (t) => {
   t.after(cleanup);

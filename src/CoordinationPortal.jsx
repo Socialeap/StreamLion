@@ -150,16 +150,31 @@ export async function coordinationAPI(path, body, subject) {
   }
   return data;
 }
+const pendingTemplateKey = "streamlion-pending-client-template";
+
 export default function CoordinationPortal({
   client = false,
   api = coordinationAPI,
 }) {
-  const startingProjectTemplate =
-    !client && typeof window !== "undefined"
-      ? projectTemplateById(
-          new URLSearchParams(window.location.search).get("projectTemplate"),
-        )
-      : undefined;
+  const [startingProjectTemplate] = useState(() => {
+    if (client || typeof window === "undefined") return undefined;
+    const params = new URLSearchParams(window.location.search);
+    const explicit = params.get("projectTemplate");
+    try {
+      const pending = window.sessionStorage.getItem(pendingTemplateKey);
+      return projectTemplateById(explicit ?? (params.has("job") ? null : pending));
+    } catch {
+      return projectTemplateById(explicit);
+    }
+  });
+  useEffect(() => {
+    if (!startingProjectTemplate) return;
+    try {
+      window.sessionStorage.setItem(pendingTemplateKey, startingProjectTemplate.id);
+    } catch {
+      // The template remains available in the current page.
+    }
+  }, [startingProjectTemplate]);
   const initialTemplate = startingProjectTemplate
     ? "preset:" + startingProjectTemplate.id
     : "";
@@ -1091,6 +1106,16 @@ export default function CoordinationPortal({
                           }
                         : {}),
                   });
+                  if (startingProjectTemplate && (result?.form || result?.jobId)) {
+                    try {
+                      window.sessionStorage.removeItem(pendingTemplateKey);
+                    } catch {
+                      // Storage is optional.
+                    }
+                    const url = new URL(window.location.href);
+                    url.searchParams.delete("projectTemplate");
+                    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+                  }
                   if (result?.form) {
                     setCreatedInvitation(result);
                     selectRequest(null);
