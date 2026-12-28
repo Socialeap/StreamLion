@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyProjectTemplate,
+  PROJECT_TEMPLATES,
+} from "./project-templates.js";
+import { validateFields } from "./project-schema.js";
+import {
   WORKFLOW_AREA,
   readWorkflow,
   validateWorkflow,
@@ -28,6 +33,31 @@ const project = {
   contact1Phone: "123",
   driveFolderUrl: "https://drive.google.com/drive/folders/previous-visit",
 };
+
+test("valid photography briefs that exceed generation limits start with an editable checklist", () => {
+  const briefs = [
+    "Photograph the storefront\n" + "Long requested output ".repeat(30),
+    Array.from({ length: 61 }, (_, i) => `Photograph view ${i + 1}`).join("\n"),
+    Array.from(
+      { length: 60 },
+      (_, i) => `Photograph view ${i + 1} ${"x".repeat(170)}`,
+    ).join("\n"),
+  ];
+  for (const deliverables of briefs) {
+    const fields = validateFields(
+      applyProjectTemplate(
+        { title: "Retail photography", deliverables },
+        PROJECT_TEMPLATES[0],
+      ),
+    );
+    const plan = validateWorkflow(
+      readWorkflow([], { id: "retail", ...fields }),
+    );
+    assert.deepEqual(plan.requirements, []);
+    assert.equal(plan.visitPhase, "baseline");
+    assert.equal(fields.deliverables, deliverables.trim());
+  }
+});
 test("checklist retains requests, requires exception reasons, and warns when the brief changes", () => {
   const plan = readWorkflow([], project);
   plan.requirements = requirementsFromBrief(project);

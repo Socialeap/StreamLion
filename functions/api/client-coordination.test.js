@@ -5025,6 +5025,62 @@ test("an agreed photography brief projects both visits and produces the reviewed
   assert.equal(f.google.heads.get(f.jobId).deliveryAccepted, true);
 });
 
+test("an oversized agreed photography brief can use a manual checklist and retain the original in the handover", async (t) => {
+  const template = projectTemplateById("construction-progress-photography-v1");
+  const deliverables =
+    "Photograph the entire storefront. " +
+    "Show the finish at the agreed angle. ".repeat(20).trim();
+  const f = await deliveryFixture(t, {
+    intakeTemplate: projectIntakeRecord(template, "a", 1),
+    fields: {
+      address: "1 Practice Street",
+      city: "New York",
+      postal: "10001",
+      accessInstructions: "Check in at the storefront.",
+      contact1Name: "Practice contact",
+      contact1Phone: "212-555-0100",
+      proposedTimes: "Baseline before fixtures. Follow-up after fixtures.",
+      deliveryDestination: "Client project portal",
+      deliverables,
+    },
+  });
+  await f.command("client-agrees", "approve", {}, "client");
+  const job = f.google.heads.get(f.jobId);
+  const project = { ...f.google.revisions.at(-1), id: f.jobId };
+  const snapshot = await f.google.snapshot();
+  const { completionBrief } = await import("../../server/completion-brief.js");
+  await assert.rejects(
+    () => completionBrief(job, snapshot, "Provider"),
+    /account for both visits/,
+  );
+  const plan = readWorkflow([], project);
+  plan.requirements = template.visits.map(({ id, label }) => ({
+    id,
+    label: `Record storefront at ${label.toLowerCase()}`,
+    visitPhase: id,
+    area: "Storefront",
+    state: "done",
+    reason: "",
+    evidence: [],
+  }));
+  plan.visitPhase = "follow-up";
+  plan.visit = "captured";
+  plan.baselineNotes = "Recorded before installation.";
+  plan.siteLessons = "Fixtures are now installed.";
+  snapshot.notes.heads.push({
+    recordId: "manual-checklist",
+    projectId: f.jobId,
+    area: WORKFLOW_AREA,
+    text: JSON.stringify(validateWorkflow(plan)),
+    reviewState: "reviewed",
+    updatedAt: "2026-12-28T13:00:00Z",
+  });
+  const report = await completionBrief(job, snapshot, "Provider");
+  assert.ok(report.document.includes(deliverables));
+  assert.match(report.document, /Record storefront at baseline visit/);
+  assert.match(report.document, /Record storefront at follow-up visit/);
+});
+
 test("new scope approval and field progress preserve all 600 starter credits; reviewed completion delivery settles once", async (t) => {
   const f = await deliveryFixture(t);
   await f.command("client-agrees", "approve", {}, "client");

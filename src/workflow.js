@@ -139,7 +139,7 @@ export function readWorkflow(notes, project) {
     return validateWorkflow(value);
   }
   const template = projectTemplateFor(project);
-  return {
+  const initial = {
     kind: KIND,
     version: 1,
     requirements: template ? visitRequirements(project, template) : [],
@@ -154,46 +154,65 @@ export function readWorkflow(notes, project) {
       ? { visitPhase: template.visits[0].id, baselineNotes: "" }
       : {}),
   };
+  // A valid brief can expand into more checklist data than the workbook can
+  // hold. Leave the checklist editable and retain the full brief on the project.
+  if (
+    initial.requirements.length &&
+    JSON.stringify(initial).length > CHECKLIST_MAX_CHARS
+  )
+    initial.requirements = [];
+  return initial;
+}
+
+function briefRequirementLabels(project) {
+  return (project.deliverables || "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*[-*•]\s*/, "").trim())
+    .filter(Boolean);
+}
+
+function requirementLabelsFit(labels) {
+  return (
+    labels.length <= CHECKLIST_MAX_TASKS &&
+    labels.every((label) => label.length <= 500)
+  );
 }
 
 export function requirementsFromBrief(
   project,
   makeId = () => crypto.randomUUID(),
 ) {
-  const lines = (project.deliverables || "")
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^\s*[-*•]\s*/, "").trim())
-    .filter(Boolean);
-  if (
-    lines.length > CHECKLIST_MAX_TASKS ||
-    lines.some((line) => line.length > 500)
-  )
+  const labels = briefRequirementLabels(project);
+  if (!requirementLabelsFit(labels))
     throw new Error(
       "The brief needs a shorter checklist. Add the requirements individually; the full brief stays in project details.",
     );
-  return lines.map((label, index) => ({
-    id: makeId(index),
+  return labels.map((label, index) => newRequirement(label, makeId(index)));
+}
+
+function newRequirement(label, id) {
+  return {
+    id,
     label,
     area: "",
     state: "todo",
     reason: "",
     evidence: [],
-  }));
+  };
 }
 
 function visitRequirements(project, template) {
-  const tasks = requirementsFromBrief(
-    project,
-    (index) => `template-${index + 1}`,
-  ).map((item) => ({
-    ...item,
-    kind: /^(send|deliver|provide|upload)\b/i.test(item.label)
+  const labels = briefRequirementLabels(project);
+  if (!requirementLabelsFit(labels)) return [];
+  const tasks = labels.map((label, index) => ({
+    ...newRequirement(label, `template-${index + 1}`),
+    kind: /^(send|deliver|provide|upload)\b/i.test(label)
       ? "delivery"
       : "review",
     source: {
       field: "deliverables",
       name: "Requested outputs",
-      quote: item.label,
+      quote: label,
     },
   }));
   const work = tasks.filter(({ kind }) => kind !== "delivery");
@@ -202,9 +221,7 @@ function visitRequirements(project, template) {
     work.length * template.visits.length + delivery.length >
     CHECKLIST_MAX_TASKS
   )
-    throw new Error(
-      "Shorten the requested outputs so both visits fit in the work checklist.",
-    );
+    return [];
   return template.visits
     .flatMap(({ id, label: visitLabel }) =>
       work.map((item) => {

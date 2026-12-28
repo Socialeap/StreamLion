@@ -286,10 +286,11 @@ function ProjectHomeContent({
           / {shownRequirements.length} checked
         </span>
       </div>
-      {!plan.requirements.length && (
+      {!shownRequirements.length && (visit || !plan.requirements.length) && (
         <p className="empty-inline">
-          Build tasks from the brief in Prepare, or add a specific requirement
-          below.
+          {visit && panel !== 3
+            ? "Review the requested outputs in Prepare and add concise requirements for this visit below. The full brief stays in project details."
+            : "Build tasks from the brief in Prepare, or add a specific requirement below."}
         </p>
       )}
       {plan.scopeSignature !== scopeSignature(project) && (
