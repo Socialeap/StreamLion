@@ -94,11 +94,18 @@ export default function SiteException({
             }}
           >
             <option value="">General site record</option>
-            {plan.requirements.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
+            {plan.requirements
+              .filter(
+                (item) =>
+                  !plan.visitPhase ||
+                  ((!item.visitPhase || item.visitPhase === plan.visitPhase) &&
+                    item.kind !== "delivery"),
+              )
+              .map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
           </select>
         </label>
         <label>

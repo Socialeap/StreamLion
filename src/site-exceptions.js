@@ -104,6 +104,7 @@ export function attachException(plan, draft, recordId) {
       id: recordId,
       label: `${draft.type === "Changed request" ? "Confirm changed request" : draft.type === "Follow-up" ? "Follow up" : "Resolve access"}: ${draft.detail.trim().slice(0, 450)}`,
       kind: "review",
+      ...(plan.visitPhase ? { visitPhase: plan.visitPhase } : {}),
       area: draft.area.trim(),
       state: draft.type === "Access blocked" ? "blocked" : "todo",
       reason,

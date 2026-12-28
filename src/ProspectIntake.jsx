@@ -402,9 +402,7 @@ export default function ProspectIntake({
               const label =
                 k === "title"
                   ? "Project name · optional until agreement"
-                  : k === "contact1Phone"
-                    ? "Contact phone · optional"
-                    : q?.label || f.label;
+                  : q?.label || (k === "contact1Phone" ? "Contact phone · optional" : f.label);
               const props = {
                 value: fields[k] || "",
                 disabled: busy || Boolean(attempt.current),
@@ -450,6 +448,9 @@ export default function ProspectIntake({
                   {label}
                   {required && (
                     <span className="coord-required"> · required</span>
+                  )}
+                  {!required && q?.required && (
+                    <span className="coord-required"> · needed for agreement</span>
                   )}
                   {q?.help && (
                     <span className="coord-field-help">{q.help}</span>

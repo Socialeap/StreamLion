@@ -1,3 +1,7 @@
+import {
+  PROJECT_TEMPLATES,
+  projectTemplateIntakeId,
+} from "./project-templates.js";
 import { PROJECT_FIELDS, validateFields } from "./project-schema.js";
 import { CLIENT_FIELDS, REQUIRED_FIELDS } from "./client-permissions.js";
 import { CoordinationError, stableJSON } from "./coordination-contract.js";
@@ -413,71 +417,7 @@ export const INTAKE_PRESETS = [
       },
     ],
   },
-  {
-    name: "Construction Progress Photography",
-    description:
-      "Document one jobsite over two visits. Capture a baseline, then return at an agreed milestone to repeat the same views and describe what changed.",
-    defaults: {
-      deliverables:
-        "Dated photo set for each visit with matching viewpoint labels\nFollow-up summary of visible changes and missed or blocked views",
-      exclusions:
-        "Exclude restricted areas and people or sensitive information unless specifically approved for photography.",
-    },
-    questions: [
-      {
-        field: "address",
-        label: "What is the exact jobsite street address?",
-        help: "Confirm the address with the site contact. Use the separate unit, city, state and ZIP fields for the rest of the address.",
-        required: true,
-      },
-      {
-        field: "accessInstructions",
-        label: "Where should the photographer enter and check in?",
-        help: "Include the suite or storefront, the exact entrance, any escort or check-in arrangements, and site access requirements.",
-        required: true,
-      },
-      {
-        field: "contact1Name",
-        label: "Who is the on-site contact?",
-        required: true,
-      },
-      {
-        field: "contact1Phone",
-        label: "What number reaches the on-site contact?",
-        required: true,
-      },
-      {
-        field: "scope",
-        label: "Which areas and fixed viewpoints should both visits cover?",
-        help: "List the agreed views, such as storefront, sales floor and back of house, and flag any construction milestone that needs a close-up.",
-        required: true,
-      },
-      {
-        field: "proposedTimes",
-        label: "What are the two proposed visit windows or milestones?",
-        help: "List the baseline visit and the follow-up separately. Include the time zone for timed windows.",
-        required: true,
-      },
-      {
-        field: "exclusions",
-        label: "What should stay out of the photos?",
-        help: "List restricted areas, people, signage or sensitive information to exclude.",
-        required: false,
-      },
-      {
-        field: "deliverables",
-        label: "What should be delivered after each visit?",
-        help: "Review the proposed photo sets and change summary. Add any required file format or naming instructions.",
-        required: true,
-      },
-      {
-        field: "deliveryDestination",
-        label: "Who should receive the photos and where?",
-        help: "Specify the approved recipient and delivery channel.",
-        required: true,
-      },
-    ],
-  },
+  ...PROJECT_TEMPLATES.map(({ intake }) => intake),
 ];
 export const TM_CAPTURE_PRESET = {
   schemaVersion: 1,
@@ -500,3 +440,16 @@ export const TM_CAPTURE_PRESET = {
     },
   ],
 };
+
+export function projectIntakeRecord(template, provider, now) {
+  return reviseIntakeTemplate(
+    null,
+    {
+      id: projectTemplateIntakeId(template),
+      provider,
+      expectedVersion: 0,
+      config: template.intake,
+    },
+    now,
+  );
+}

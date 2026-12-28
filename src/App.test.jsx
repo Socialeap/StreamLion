@@ -22,14 +22,253 @@ Object.defineProperty(globalThis, "navigator", {
 });
 dom.window.scrollTo = () => {};
 
-const { render, fireEvent, waitFor, cleanup, act } =
+const { render, fireEvent, waitFor, cleanup, act, within } =
   await import("@testing-library/react");
 const { default: App } = await import("./App.jsx");
 const { loadWorkspace, saveWorkspace } = await import("./storage.js");
+const { makeRevision, rowFor, PROJECT_HEADERS, NOTE_HEADERS } =
+  await import("./workbook.js");
+const { applyProjectTemplate, projectTemplateById } =
+  await import("./project-templates.js");
 const { offerUpdate } = await import("./updates.js");
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () =>
   new Response(JSON.stringify({ enabled: false, connected: false }));
+
+test("one photography template choice creates the client brief and both visits in a single project", async (t) => {
+  const originalWorkspace = await loadWorkspace();
+  t.after(async () => {
+    cleanup();
+    const savedWorkspace = await loadWorkspace();
+    if (savedWorkspace.revision !== originalWorkspace.revision)
+      await saveWorkspace({
+        ...originalWorkspace,
+        revision: savedWorkspace.revision + 1,
+      });
+  });
+  localStorage.clear();
+  const ui = render(<App />);
+  const title = "Practice NYC retail build-out";
+  const storefront = "Photograph V01 storefront exterior";
+  const stage = (name) => fireEvent.click(ui.getByRole("button", { name }));
+  await enterWorkspace(ui);
+  await ui.findByRole("heading", { name: "Projects" });
+  fireEvent.click(ui.getAllByRole("button", { name: "Create project" })[0]);
+  stage(/Construction Progress Photography/);
+
+  const brief = within(ui.getByRole("region", { name: "Client brief" }));
+  assert.match(
+    brief.getByText(/exact jobsite street address/).textContent,
+    /required for agreement/,
+  );
+  assert.equal(
+    brief
+      .getByRole("link", { name: /Start a client request/ })
+      .getAttribute("href"),
+    "/api/client-requests?projectTemplate=construction-progress-photography-v1#coord-invite",
+  );
+  fireEvent.change(ui.getByLabelText("Project name"), {
+    target: { value: title },
+  });
+  stage(/Step 3: Where is the site/);
+  fireEvent.change(ui.getByLabelText("City"), {
+    target: { value: "New York" },
+  });
+  assert.equal(ui.getByLabelText("Street address").value, "");
+  stage(/Step 9: Review and save/);
+  fireEvent.click(ui.getByLabelText(/I checked these details/));
+  stage("Save reviewed project");
+  await ui.findByRole("heading", { name: "Baseline visit checklist" });
+  assert.equal(ui.queryByRole("link", { name: "Directions" }), null);
+  assert.equal(ui.getByLabelText(`Status: ${storefront}`).value, "todo");
+
+  const takePhoto = async (visit) => {
+    const field = ui.getByLabelText(`Status: ${storefront}`);
+    const task = within(field.closest("article"));
+    fireEvent.click(
+      task.getByRole("button", { name: "Add evidence for this area" }),
+    );
+    const photo = await ui.findByLabelText(/Add a field photo/);
+    assert.equal(
+      ui.getByLabelText("Area").value,
+      `${visit} visit · V01 storefront exterior`,
+    );
+    const filename = `${visit.toLowerCase()}.png`;
+    const bytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jcS4AAAAASUVORK5CYII=",
+      "base64",
+    );
+    fireEvent.change(photo, {
+      target: { files: [new File([bytes], filename, { type: "image/png" })] },
+    });
+    const note = within(
+      (await ui.findByText(`Photo: ${filename}`)).closest("article"),
+    );
+    await waitFor(() =>
+      assert.equal(
+        note.getByRole("button", { name: "Mark reviewed" }).disabled,
+        false,
+      ),
+    );
+    fireEvent.click(note.getByRole("button", { name: "Mark reviewed" }));
+    await note.findByRole("button", { name: "Reviewed" });
+    stage("Back to project checklist");
+    stage(/On site/);
+    const status = ui.getByLabelText(`Status: ${storefront}`);
+    const currentTask = within(status.closest("article"));
+    fireEvent.click(currentTask.getByLabelText(new RegExp(filename)));
+    fireEvent.change(status, { target: { value: "done" } });
+  };
+  const closeOtherViews = (blocked) => {
+    for (const label of [
+      "Photograph V02 sales floor from the entry",
+      "Photograph V03 sales floor from the rear corner",
+      "Photograph V04 agreed build-out detail",
+    ]) {
+      const status = ui.getByLabelText(`Status: ${label}`);
+      const isBlocked = blocked && label.startsWith("Photograph V04");
+      fireEvent.change(status, {
+        target: { value: isBlocked ? "blocked" : "not-needed" },
+      });
+      fireEvent.change(
+        within(status.closest("article")).getByLabelText(
+          "Explain why (required)",
+        ),
+        {
+          target: {
+            value: isBlocked
+              ? "Access fenced off at follow-up"
+              : "Outside the practice shot list",
+          },
+        },
+      );
+    }
+  };
+
+  stage(/Start site visit/);
+  await takePhoto("Baseline");
+  closeOtherViews(false);
+  stage(/Check before leaving/);
+  fireEvent.change(
+    ui.getByLabelText("Baseline viewpoint notes and exceptions"),
+    {
+      target: { value: "V01 camera at the left jamb facing the storefront." },
+    },
+  );
+  assert.equal(
+    ui.getByRole("button", { name: "Finish baseline and prepare follow-up" })
+      .disabled,
+    false,
+  );
+  stage("Finish baseline and prepare follow-up");
+  assert.ok(ui.getByRole("heading", { name: "Follow-up visit checklist" }));
+  assert.equal(ui.getByLabelText(`Status: ${storefront}`).value, "todo");
+  assert.equal(ui.queryByLabelText(/baseline\.png/), null);
+
+  stage(/Start site visit/);
+  await takePhoto("Follow-up");
+  closeOtherViews(true);
+  stage(/Check before leaving/);
+  assert.ok(ui.getByText("Access fenced off at follow-up"));
+  fireEvent.change(ui.getByLabelText("Visible changes and exceptions"), {
+    target: { value: "New storefront trim is visible. V04 was blocked." },
+  });
+  fireEvent.click(ui.getByLabelText(/I reviewed the outstanding items/));
+  stage("Finish follow-up and prepare handover");
+  stage("Save checklist");
+  await ui.findByText("Checklist saved on this device.");
+  stage("Preview Construction Progress Handover");
+  const report = within(await ui.findByRole("dialog"));
+  assert.ok(report.getByRole("heading", { name: "Visit comparison" }));
+  assert.ok(report.getByText(/V01 camera at the left jamb/));
+  assert.ok(report.getByText(/New storefront trim is visible/));
+  assert.ok(report.getAllByText("Access fenced off at follow-up").length > 0);
+  const { jobs, notes } = await loadWorkspace();
+  const project = jobs.find((job) => job.title === title);
+  assert.equal(jobs.filter((job) => job.title.startsWith(title)).length, 1);
+  assert.equal(project.startLocal, "");
+  const plan = JSON.parse(
+    notes.find(
+      (note) =>
+        note.jobId === project.id &&
+        note.area === "StreamLion project checklist",
+    ).text,
+  );
+  assert.equal(plan.visit, "captured");
+  const photos = plan.requirements.filter((item) => item.label === storefront);
+  assert.equal(photos.length, 2);
+  assert.notDeepEqual(photos[0].evidence, photos[1].evidence);
+});
+
+test("a client brief opens its verified provider project even when another project was last used", async (t) => {
+  t.after(cleanup);
+  t.after(() => window.history.replaceState(null, "", "/"));
+  localStorage.clear();
+  localStorage.setItem("streamlion-last-project:book-pilot", "job-previous");
+  window.history.replaceState(null, "", "/?page=Projects&project=job-linked");
+  const revisions = [
+    makeRevision(
+      { title: "Previous project" },
+      null,
+      "job-previous",
+      "reviewed",
+    ),
+    makeRevision(
+      applyProjectTemplate(
+        { title: "Agreed retail build-out" },
+        projectTemplateById("construction-progress-photography-v1"),
+      ),
+      null,
+      "job-linked",
+      "reviewed",
+    ),
+  ];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === "/api/purchase/status")
+      return Response.json({
+        enabled: true,
+        required: false,
+        purchased: false,
+      });
+    if (url === "/api/google/session")
+      return Response.json({
+        enabled: true,
+        connected: true,
+        subject: "pilot-provider",
+        account: "provider@example.com",
+        bookId: "book-pilot",
+      });
+    if (url.startsWith("/api/google/sheets?")) {
+      const path = new URL(url, "https://app.example").searchParams.get("path");
+      return Response.json(
+        path.includes("batchGet")
+          ? {
+              valueRanges: [
+                {
+                  values: [
+                    PROJECT_HEADERS,
+                    ...revisions.map((record) =>
+                      rowFor(record, PROJECT_HEADERS),
+                    ),
+                  ],
+                },
+                { values: [NOTE_HEADERS] },
+              ],
+            }
+          : {
+              sheets: ["Projects", "Observations"].map((title) => ({
+                properties: { title, gridProperties: { rowCount: 20 } },
+              })),
+            },
+      );
+    }
+    return Response.json({ managed: false });
+  });
+  const ui = render(<App />);
+  await ui.findByRole("heading", { name: "Agreed retail build-out" });
+  assert.ok(ui.getByRole("heading", { name: "Baseline visit checklist" }));
+  assert.equal(ui.queryByRole("heading", { name: "Previous project" }), null);
+});
 
 test("saving a draft keeps its editor and updates the same project on later saves", async () => {
   localStorage.clear();

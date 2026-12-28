@@ -510,6 +510,47 @@ test("a provider creates an invitation with the selected saved service version",
   assert.deepEqual(calls[0].template, { id: record.id, version: 1 });
   assert.equal(calls[0].config, undefined);
 });
+test("New Project opens a private client request with the project template already selected", async (t) => {
+  t.after(cleanup);
+  window.history.replaceState(
+    null,
+    "",
+    "/api/client-requests?projectTemplate=construction-progress-photography-v1",
+  );
+  const base = providerAPI(fixture());
+  const calls = [];
+  const ui = render(
+    <Portal
+      api={async (path, body) => {
+        if (path === "provider/jobs")
+          return { jobs: [], pending: [], archives: [] };
+        if (path === "provider/create") {
+          calls.push(body);
+          return {
+            jobId: "job-pilot",
+            url: "https://app.example/api/client-portal?job=job-pilot",
+          };
+        }
+        return base(path);
+      }}
+    />,
+  );
+  await ui.findByRole("heading", { name: "Invite a client" });
+  assert.equal(
+    ui.getByLabelText("Service & intake").value,
+    "preset:construction-progress-photography-v1",
+  );
+  assert.equal(calls.length, 0);
+  fireEvent.change(ui.getByLabelText("Client email"), {
+    target: { value: "practice@example.com" },
+  });
+  fireEvent.click(ui.getByRole("button", { name: "Create request & invite" }));
+  await ui.findByText(/Invitation queued/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].preset, "construction-progress-photography-v1");
+  assert.notEqual(calls[0].publicForm, true);
+  assert.equal(calls[0].email, "practice@example.com");
+});
 test("conditional service questions respond to unsaved answers without deleting hidden wording", async (t) => {
   t.after(cleanup);
   const record = reviseIntakeTemplate(

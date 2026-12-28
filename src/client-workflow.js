@@ -21,6 +21,11 @@ import {
   validateIntakeAnswers,
   pinIntakeTemplate,
 } from "./intake-templates.js";
+import {
+  projectSourceText,
+  projectTemplateFromIntake,
+  templateSourceNotes,
+} from "./project-templates.js";
 export {
   CLIENT_FIELDS,
   MATERIAL_FIELDS,
@@ -340,15 +345,22 @@ export function reduceClientJob(previous, command, actor, now) {
           ? "activation_pending"
           : "awaiting_agreement";
       break;
-    case "activate":
+    case "activate": {
       if (actor.role !== "system" || job.state !== "activation_pending")
         throw new CoordinationError(
           "Confirmation must be verified by the service.",
           403,
         );
+      const template = projectTemplateFromIntake(job.intake);
+      if (template)
+        job.fields.sourceNotes = templateSourceNotes(
+          template,
+          projectSourceText(job.fields),
+        );
       job.accepted = structuredClone(job.fields);
       job.state = "confirmed";
       break;
+    }
     case "propose": {
       if (!job.accepted)
         throw new CoordinationError("There is no accepted scope yet.", 409);

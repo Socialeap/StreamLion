@@ -6,6 +6,7 @@ import {
 import { legacyFields, intakeFor } from "./project-schema.js";
 import { validateTaskDetails, validateBriefDraft } from "./brief-tasks.js";
 import { validateExceptionDraft } from "./site-exceptions.js";
+import { PROJECT_TEMPLATES, projectTemplateFor } from "./project-templates.js";
 
 // A versioned observation uses the existing workbook headers and revision rules.
 import {
@@ -18,6 +19,9 @@ const KIND = "streamlion.workflow";
 const STATES = ["todo", "done", "blocked", "not-needed"];
 export const VISIT_STATES = ["not-started", "in-progress", "captured"];
 export const DELIVERY_STATES = ["not-sent", "sent", "accepted"];
+const VISIT_PHASES = new Set(
+  PROJECT_TEMPLATES.flatMap(({ visits }) => visits.map(({ id }) => id)),
+);
 
 export function scopeSignature(project) {
   const source = JSON.stringify([
@@ -57,6 +61,7 @@ export function validateWorkflow(value, { draft = false } = {}) {
       typeof item.area !== "string" ||
       (!draft && item.area.length > 200) ||
       !STATES.includes(item.state) ||
+      (item.visitPhase !== undefined && !VISIT_PHASES.has(item.visitPhase)) ||
       typeof item.reason !== "string" ||
       (!draft && item.reason.length > 1000) ||
       !Array.isArray(item.evidence) ||
@@ -92,6 +97,13 @@ export function validateWorkflow(value, { draft = false } = {}) {
       (!draft && value[key].length > (key === "siteLessons" ? 2000 : 200))
     )
       throw new Error("Invalid checklist details.");
+  if (
+    (value.visitPhase !== undefined && !VISIT_PHASES.has(value.visitPhase)) ||
+    (value.baselineNotes !== undefined &&
+      (typeof value.baselineNotes !== "string" ||
+        value.baselineNotes.length > 2000))
+  )
+    throw new Error("Invalid visit details.");
   if (value.briefDraft !== undefined) validateBriefDraft(value.briefDraft);
   if (value.exceptionDraft !== undefined)
     validateExceptionDraft(value.exceptionDraft);
@@ -126,10 +138,11 @@ export function readWorkflow(notes, project) {
     }
     return validateWorkflow(value);
   }
+  const template = projectTemplateFor(project);
   return {
     kind: KIND,
     version: 1,
-    requirements: [],
+    requirements: template ? visitRequirements(project, template) : [],
     visit: "not-started",
     delivery: "not-sent",
     scopeSignature: scopeSignature(project),
@@ -137,10 +150,16 @@ export function readWorkflow(notes, project) {
     acceptedAt: "",
     templateName: "",
     siteLessons: "",
+    ...(template
+      ? { visitPhase: template.visits[0].id, baselineNotes: "" }
+      : {}),
   };
 }
 
-export function requirementsFromBrief(project) {
+export function requirementsFromBrief(
+  project,
+  makeId = () => crypto.randomUUID(),
+) {
   const lines = (project.deliverables || "")
     .split(/\r?\n/)
     .map((line) => line.replace(/^\s*[-*•]\s*/, "").trim())
@@ -152,8 +171,8 @@ export function requirementsFromBrief(project) {
     throw new Error(
       "The brief needs a shorter checklist. Add the requirements individually; the full brief stays in project details.",
     );
-  return lines.map((label) => ({
-    id: crypto.randomUUID(),
+  return lines.map((label, index) => ({
+    id: makeId(index),
     label,
     area: "",
     state: "todo",
@@ -162,19 +181,85 @@ export function requirementsFromBrief(project) {
   }));
 }
 
-export function beforeLeaving(project, plan, notes) {
-  const items = plan.requirements
+function visitRequirements(project, template) {
+  const tasks = requirementsFromBrief(
+    project,
+    (index) => `template-${index + 1}`,
+  ).map((item) => ({
+    ...item,
+    kind: /^(send|deliver|provide|upload)\b/i.test(item.label)
+      ? "delivery"
+      : "review",
+    source: {
+      field: "deliverables",
+      name: "Requested outputs",
+      quote: item.label,
+    },
+  }));
+  const work = tasks.filter(({ kind }) => kind !== "delivery");
+  const delivery = tasks.filter(({ kind }) => kind === "delivery");
+  if (
+    work.length * template.visits.length + delivery.length >
+    CHECKLIST_MAX_TASKS
+  )
+    throw new Error(
+      "Shorten the requested outputs so both visits fit in the work checklist.",
+    );
+  return template.visits
+    .flatMap(({ id, label: visitLabel }) =>
+      work.map((item) => {
+        const photo = item.label.match(
+          /^(?:photograph|take photos? of)\s+(.+)$/i,
+        );
+        return {
+          ...item,
+          id: `${id}-${item.id}`,
+          visitPhase: id,
+          kind: photo ? "capture" : "review",
+          area: photo ? `${visitLabel} · ${photo[1]}`.slice(0, 200) : "",
+          evidence: [],
+        };
+      }),
+    )
+    .concat(delivery);
+}
+
+export function hasReviewedVisitPhoto(projectId, item, notes) {
+  return notes.some(
+    (note) =>
+      item.evidence.includes(note.id) &&
+      note.jobId === projectId &&
+      note.area === item.area &&
+      note.reviewed &&
+      ((note.audioId && note.mediaType?.startsWith("image/")) ||
+        (note.audioUrl && /^Photo: /.test(note.sourceText || note.text || ""))),
+  );
+}
+
+export function beforeLeaving(project, plan, notes, visitPhase) {
+  const template = projectTemplateFor(project);
+  const requirements = plan.requirements.filter(
+    (item) => !visitPhase || !item.visitPhase || item.visitPhase === visitPhase,
+  );
+  const items = requirements
     .filter(
       (item) =>
         item.kind !== "delivery" &&
         (item.state === "todo" || item.state === "blocked"),
     )
     .map((item) => ({
-      label: item.label,
+      label:
+        !visitPhase && item.visitPhase
+          ? `${template?.visits.find(({ id }) => id === item.visitPhase)?.label || item.visitPhase} · ${item.label}`
+          : item.label,
       detail: item.state === "blocked" ? item.reason : "Not yet checked",
       state: item.state,
     }));
-  if (!plan.requirements.length)
+  if (
+    visitPhase
+      ? !requirements.some(({ kind }) => kind !== "delivery")
+      : !requirements.length
+  )
     items.push({
       label: "Confirm the requested work",
       detail: "No checklist has been prepared yet.",
@@ -200,7 +285,7 @@ export function beforeLeaving(project, plan, notes) {
         "Review the notes, recordings, and anything waiting to reach Google.",
       state: "todo",
     });
-  for (const item of plan.requirements) {
+  for (const item of requirements) {
     if (
       item.evidence.some(
         (id) =>
@@ -221,6 +306,18 @@ export function beforeLeaving(project, plan, notes) {
           state: "todo",
         });
     }
+    if (
+      template &&
+      item.visitPhase &&
+      item.kind === "capture" &&
+      item.state === "done" &&
+      !hasReviewedVisitPhoto(project.id, item, notes)
+    )
+      items.push({
+        label: `Photo evidence needed for ${item.area}`,
+        detail: "Attach a reviewed photo from this viewpoint and visit.",
+        state: "todo",
+      });
   }
   if (plan.briefDraft?.text.trim() || plan.briefDraft?.suggestions.length)
     items.push({
@@ -326,6 +423,7 @@ export function progressLabel(plan) {
 }
 
 export function deliverySummary(project, plan, notes) {
+  const template = projectTemplateFor(project);
   const fieldNotes = notes.filter(
     (note) => note.jobId === project.id && note.area !== WORKFLOW_AREA,
   );
@@ -343,7 +441,14 @@ export function deliverySummary(project, plan, notes) {
         `- ${item.label}${item.area ? ` (${item.area})` : ""}: ${item.state === "done" ? "Checked by provider" : item.state === "todo" ? "Not yet checked" : item.state}${item.reason ? ` — ${item.reason}` : ""}${item.evidence.length ? `\n  Evidence: ${item.evidence.map((id) => fieldNotes.find((note) => note.id === id)?.area || "Unavailable field record").join(", ")}` : ""}`,
     ),
     "",
-    `Site findings / agreed exceptions: ${plan.siteLessons || "Not recorded"}`,
+    ...(template
+      ? [
+          `Baseline viewpoint notes: ${plan.baselineNotes || "Not recorded"}`,
+          `Visible changes and exceptions: ${plan.siteLessons || "Not recorded"}`,
+        ]
+      : [
+          `Site findings / agreed exceptions: ${plan.siteLessons || "Not recorded"}`,
+        ]),
     "",
     "Field findings:",
     ...fieldNotes.map(
@@ -370,7 +475,9 @@ export function deliverySummary(project, plan, notes) {
     "",
     `Delivery: ${plan.delivery === "not-sent" ? "Not recorded as sent" : plan.delivery}${plan.deliveredAt ? ` (${plan.deliveredAt})` : ""}`,
     ...(plan.acceptedAt ? [`Acceptance recorded: ${plan.acceptedAt}`] : []),
-    "Checked requirements describe the provider's record, not an automatic verification of scan quality.",
+    template
+      ? "Checked viewpoints reflect the provider's recorded work."
+      : "Checked requirements describe the provider's record, not an automatic verification of scan quality.",
   ].join("\n");
 }
 

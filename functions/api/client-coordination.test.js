@@ -2,7 +2,7 @@ import { expectedAdminSchema } from "../../scripts/preflight-admin.mjs";
 import { requestFlow } from "../../src/request-assistant.js";
 import { answerProjectQuestion } from "../../src/project-answers.js";
 import { suggestTasks, appendReviewedTasks } from "../../src/brief-tasks.js";
-import { readWorkflow, validateWorkflow } from "../../src/workflow.js";
+import { readWorkflow, validateWorkflow, WORKFLOW_AREA } from "../../src/workflow.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -54,7 +54,9 @@ import {
 import {
   INTAKE_PRESETS,
   isIntakeTemplate,
+  projectIntakeRecord,
 } from "../../src/intake-templates.js";
+import { projectTemplateById, projectTemplateFor } from "../../src/project-templates.js";
 function fixture(t) {
   const sql = new DatabaseSync(":memory:");
   for (const f of readdirSync(new URL("../../migrations/", import.meta.url))
@@ -2711,6 +2713,16 @@ test("share invitation creation retries preserve mode and provider ownership, wi
   assert.equal(saved.fields.requesterName, "DM prospect");
   assert.equal(saved.fields.companyName, "Example company");
   assert.equal(saved.intake.estimateProfile, TM_ESTIMATE);
+  const photography = await call("provider/create", {
+    ...input,
+    operation: "practice-photography",
+    preset: "construction-progress-photography-v1",
+  });
+  assert.equal(photography.status, 200);
+  const photographyJob = google.heads.get((await photography.json()).jobId);
+  assert.equal(photographyJob.intake.name, "Construction Progress Photography");
+  assert.match(photographyJob.fields.deliverables, /Photograph V01 storefront exterior/);
+  assert.equal(photographyJob.intake.id, "intake-builtin-construction-progress-photography-v1");
   f.env.COORDINATION_MAILER = {
     fetch: async () => {
       throw new Error("No external mail");
@@ -4843,7 +4855,19 @@ test("a public request can email its status link once, only to the address given
   assert.equal(Object.hasOwn(none, "linkEmailed"), false);
 });
 
-async function deliveryFixture(t) {
+async function deliveryFixture(
+  t,
+  {
+    intakeTemplate,
+    fields = {
+      address: "1 Main",
+      scope: "Capture lobby",
+      deliverables: "Tour link",
+      accessInstructions: "Meet owner",
+      sourceNotes: "PRIVATE-DO-NOT-SHARE",
+    },
+  } = {},
+) {
   const f = fixture(t),
     google = googleFixture();
   const uploads = [];
@@ -4858,19 +4882,14 @@ async function deliveryFixture(t) {
     clientEmail: "client@example.com",
     title: "Delivery test",
     now: 1,
+    intakeTemplate,
   });
   job = reduceClientJob(
     job,
     {
       action: "edit",
       expectedRevision: job.revision,
-      fields: {
-        address: "1 Main",
-        scope: "Capture lobby",
-        deliverables: "Tour link",
-        accessInstructions: "Meet owner",
-        sourceNotes: "PRIVATE-DO-NOT-SHARE",
-      },
+      fields,
     },
     { role: "provider" },
     2,
@@ -4898,6 +4917,113 @@ async function deliveryFixture(t) {
   await command("provider-agrees", "approve", { authorizedMicros: 3000000 });
   return { ...f, google, engine, command, uploads, jobId: job.id };
 }
+
+test("an agreed photography brief projects both visits and produces the reviewed client handover", async (t) => {
+  const template = projectTemplateById("construction-progress-photography-v1");
+  const f = await deliveryFixture(t, {
+    intakeTemplate: projectIntakeRecord(template, "a", 1),
+    fields: {
+      address: "1 Practice Street",
+      city: "New York",
+      region: "NY",
+      postal: "10001",
+      accessInstructions: "Check in at the marked storefront entrance.",
+      contact1Name: "Practice site contact",
+      contact1Phone: "212-555-0100",
+      proposedTimes: "Baseline before fixtures. Follow-up after fixtures.",
+      deliveryDestination: "Client project portal",
+      deliverables: template.intake.defaults.deliverables.replace(
+        "sales floor from the rear corner",
+        "stockroom doorway",
+      ),
+    },
+  });
+  assert.equal(f.google.revisions.length, 0);
+  await f.command("client-agrees", "approve", {}, "client");
+  const project = { ...f.google.revisions.at(-1), id: f.jobId };
+  assert.equal(projectTemplateFor(project), template);
+  const plan = readWorkflow([], project);
+  assert.equal(
+    plan.requirements.filter(({ label }) => /stockroom doorway/.test(label))
+      .length,
+    2,
+  );
+  assert.ok(!plan.requirements.some(({ label }) => /rear corner/.test(label)));
+
+  const { completionBrief } = await import("../../server/completion-brief.js");
+  const originalSnapshot = f.google.snapshot;
+  const noteRows = [];
+  f.google.snapshot = async () => ({
+    ...(await originalSnapshot()),
+    notes: { heads: noteRows, revisions: noteRows },
+  });
+  const preview = async () =>
+    completionBrief(
+      f.google.heads.get(f.jobId),
+      await f.google.snapshot(),
+      "Provider",
+    );
+  await assert.rejects(preview, /account for both visits/);
+  for (const visit of template.visits) {
+    const work = plan.requirements.filter(
+      ({ visitPhase }) => visitPhase === visit.id,
+    );
+    assert.equal(work.length, 4);
+    for (const item of work) {
+      if (visit.id === "follow-up" && item.label.includes("stockroom")) {
+        item.state = "blocked";
+        item.reason = "Stockroom shutter locked.";
+        continue;
+      }
+      const recordId = `photo-${item.id}`;
+      item.state = "done";
+      item.evidence = [recordId];
+      noteRows.push({
+        recordId,
+        projectId: f.jobId,
+        area: item.area,
+        text: "Photo: practice.jpg",
+        sourceText: "Photo: practice.jpg",
+        audioUrl: "https://drive.google.com/file/d/example/view",
+        reviewState: "reviewed",
+        updatedAt: "2026-12-28T12:00:00Z",
+      });
+    }
+  }
+  plan.visitPhase = "follow-up";
+  plan.visit = "captured";
+  plan.baselineNotes = "V01 taken from the left edge of the entry.";
+  plan.siteLessons = "Storefront fixtures now installed.";
+  noteRows.push({
+    recordId: "practice-checklist",
+    projectId: f.jobId,
+    area: WORKFLOW_AREA,
+    text: JSON.stringify(validateWorkflow(plan)),
+    reviewState: "reviewed",
+    updatedAt: "2026-12-28T13:00:00Z",
+  });
+  await f.command("work-finished", "progress", { state: "work_completed" });
+  const handover = await preview();
+  assert.match(handover.document, /Construction Progress Handover/);
+  assert.match(handover.document, /Baseline visit/);
+  assert.match(handover.document, /Follow-up visit/);
+  assert.match(handover.document, /Stockroom shutter locked/);
+  assert.match(handover.document, /Storefront fixtures now installed/);
+  assert.doesNotMatch(handover.document, /StreamLion project template:/);
+  assert.equal((await sharedWallet(f.db, "test", "a")).available, 7500000);
+  await f.command("send-practice-handover", "progress", {
+    state: "delivered",
+    completionHash: handover.hash,
+    completionReviewed: true,
+    authorizedMicros: 3000000,
+  });
+  assert.equal(
+    Buffer.from(f.uploads[0].content, "base64").toString(),
+    handover.document,
+  );
+  await f.command("client-received-handover", "accept_delivery", {}, "client");
+  assert.equal(f.google.heads.get(f.jobId).deliveryAccepted, true);
+});
 
 test("new scope approval and field progress preserve all 600 starter credits; reviewed completion delivery settles once", async (t) => {
   const f = await deliveryFixture(t);
