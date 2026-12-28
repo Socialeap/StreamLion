@@ -233,7 +233,9 @@ function visitRequirements(project, template) {
           id: `${id}-${item.id}`,
           visitPhase: id,
           kind: photo ? "capture" : "review",
-          area: photo ? `${visitLabel} · ${photo[1]}`.slice(0, 200) : "",
+          area: photo
+            ? `${visitLabel} · ${photo[1]}`.slice(0, 200).trimEnd()
+            : "",
           evidence: [],
         };
       }),
