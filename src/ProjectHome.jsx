@@ -33,6 +33,12 @@ import {
   measurementEvidence,
 } from "./workflow";
 import { measurementText } from "./measurements.js";
+import {
+  completeVisitAddress,
+  visitAddress,
+  visitAddressError,
+  visitMapsURL,
+} from "./visit-address.js";
 
 const PANELS = ["Prepare", "On site", "Before leaving", "Delivery"];
 const PANEL_HELP = [
@@ -143,15 +149,15 @@ function ProjectHomeContent({
     (note) => note.jobId === project.id && note.area !== WORKFLOW_AREA,
   );
   const stale = savedText !== base && dirty;
-  const address = [
-    project.address,
-    project.address2,
-    project.city,
-    project.region,
-    project.postal,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const address = visitAddress(project);
+  const directions =
+    project.appointmentStatus === "cancelled"
+      ? ""
+      : calendar
+        ? calendar.attempt?.directions
+        : address
+          ? visitMapsURL(address)
+          : "";
   const checks = beforeLeaving(project, plan, notes);
   const followUpRecorded =
     checks.length > 0 &&
@@ -497,12 +503,18 @@ function ProjectHomeContent({
                     `· ${project.appointmentStatus}`}
                 </p>
                 <p>{address || "Site address not set"}</p>
-                {calendar && <VisitCalendarActions {...calendar} />}
+                {calendar && (
+                  <VisitCalendarActions
+                    key={address + project.appointmentStatus}
+                    project={project}
+                    {...calendar}
+                  />
+                )}
                 <div className="actions">
-                  {address && (
+                  {directions && (
                     <a
                       className="button-link"
-                      href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`}
+                      href={directions}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
@@ -923,35 +935,153 @@ function ProjectHomeContent({
   );
 }
 
-function VisitCalendarActions({ connected, attempt, onAdd, onConnect }) {
-  const messages = {
-    created: "Added to Google Calendar.",
-    existing: "This visit is already in Google Calendar.",
-    different:
-      "This project already has a Google Calendar event at a different time. Open the event to update it.",
-  };
-  if (attempt?.busy) return <p role="status">Adding to Google Calendar…</p>;
+function VisitCalendarActions({
+  project,
+  connected,
+  ready,
+  attempt,
+  onSync,
+  onConnect,
+}) {
+  const [check, setCheck] = useState({ street: "", postal: "", placeId: "" });
+  const [previewed, setPreviewed] = useState(false);
+  const [checkError, setCheckError] = useState("");
+  const cancelled = project.appointmentStatus === "cancelled";
+  const result = attempt?.result;
+  const needsAddress = !cancelled && !["synced", "pending"].includes(result);
+  const placeId = check.placeId.trim();
+  const validPlace = !placeId || /^[\w-]{1,500}$/.test(placeId);
+
+  function confirm() {
+    const reviewed = { ...check, placeId };
+    const error = visitAddressError(project, reviewed);
+    setCheckError(error);
+    if (!error) onSync(reviewed);
+  }
+
+  if (!ready)
+    return (
+      <p>Add the confirmed start time and time zone to sync this visit.</p>
+    );
+  if (!connected)
+    return (
+      <p>
+        Connect Google Calendar to check and sync this visit.{" "}
+        <button type="button" onClick={onConnect}>
+          Set up Google Calendar
+        </button>
+      </p>
+    );
+  if (result === "synced")
+    return (
+      <p role="status">
+        Synced to Google Calendar.{" "}
+        {attempt.link && (
+          <a href={attempt.link} target="_blank" rel="noopener noreferrer">
+            Open Google Calendar event
+          </a>
+        )}
+      </p>
+    );
+  if (result === "cancelled")
+    return <p role="status">Visit cancelled in Google Calendar.</p>;
   return (
     <div>
+      {attempt?.busy && <p role="status">Checking Google Calendar…</p>}
       {attempt?.error && <p role="alert">{attempt.error}</p>}
-      {attempt?.result && <p role="status">{messages[attempt.result]}</p>}
-      {attempt?.link && (
-        <a href={attempt.link} target="_blank" rel="noopener noreferrer">
-          Open Google Calendar event
-        </a>
+      {cancelled || result === "pending" || attempt?.error ? (
+        <button type="button" disabled={attempt?.busy} onClick={() => onSync()}>
+          Retry Google Calendar
+        </button>
+      ) : null}
+      {needsAddress && (
+        <fieldset disabled={attempt?.busy}>
+          <legend>Confirm visit address</legend>
+          {completeVisitAddress(project) ? (
+            <>
+              <p>
+                Open the map pin and enter its street address and postal code.
+                Check the city, state, and any unit or entrance against the
+                client’s booking.
+              </p>
+              <details>
+                <summary>Use a specific Google Maps place ID</summary>
+                <label>
+                  Google Maps place ID
+                  <input
+                    value={check.placeId}
+                    maxLength={500}
+                    autoComplete="off"
+                    onChange={(event) => {
+                      setCheck({
+                        street: "",
+                        postal: "",
+                        placeId: event.target.value,
+                      });
+                      setPreviewed(false);
+                      setCheckError("");
+                    }}
+                  />
+                </label>
+              </details>
+              {validPlace && (
+                <a
+                  className="button-link"
+                  href={visitMapsURL(visitAddress(project), placeId, true)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setPreviewed(true)}
+                >
+                  Check address in Google Maps
+                </a>
+              )}
+              <div className="form-row">
+                <label>
+                  Street address shown on the map
+                  <input
+                    value={check.street}
+                    maxLength={1000}
+                    autoComplete="off"
+                    onChange={(event) =>
+                      setCheck({ ...check, street: event.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  Postal code shown on the map
+                  <input
+                    value={check.postal}
+                    maxLength={1000}
+                    autoComplete="off"
+                    onChange={(event) =>
+                      setCheck({ ...check, postal: event.target.value })
+                    }
+                  />
+                </label>
+              </div>
+              {checkError && <p role="alert">{checkError}</p>}
+              <button
+                type="button"
+                className="primary"
+                onClick={confirm}
+                disabled={
+                  !previewed ||
+                  !validPlace ||
+                  !check.street.trim() ||
+                  !check.postal.trim()
+                }
+              >
+                Confirm visit and sync to Calendar
+              </button>
+            </>
+          ) : (
+            <p>
+              Needs address review. Add the street number, city, state or
+              region, and postal code in Edit details.
+            </p>
+          )}
+        </fieldset>
       )}
-      {!attempt?.result &&
-        (connected ? (
-          <button type="button" onClick={onAdd}>
-            {attempt?.error
-              ? "Retry Google Calendar"
-              : "Add to Google Calendar"}
-          </button>
-        ) : (
-          <button type="button" onClick={onConnect}>
-            Set up Google Calendar
-          </button>
-        ))}
     </div>
   );
 }

@@ -74,6 +74,7 @@ export default function ProjectEditor({
   onRefreshProjects,
   bookId,
   googleReady = false,
+  calendarAvailable = false,
   draftScope = "local",
   savedStep = null,
   savedNotice = "",
@@ -774,6 +775,10 @@ export default function ProjectEditor({
                           <option value="">Unknown</option>
                           <option value="proposed">Proposed</option>
                           <option value="confirmed">Confirmed</option>
+                          {(calendarAvailable ||
+                            fields.appointmentStatus === "cancelled") && (
+                            <option value="cancelled">Cancelled</option>
+                          )}
                         </select>
                       ) : (
                         <input

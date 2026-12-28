@@ -567,10 +567,11 @@ export default function Connections({
             Google Calendar
           </SectionHeading>
           <p>
-            Add confirmed visits to the primary calendar for {account}.
-            StreamLion sends the project name and schedule. If you leave the end
-            time blank, Calendar reserves one hour. Existing events can be
-            rescheduled directly in Google Calendar.
+            Sync confirmed visits to the primary calendar for {account}. Each
+            private event includes the checked address, directions, and any
+            on-site contact or arrival details. Edit the visit in StreamLion to
+            update or cancel the event. Calendar reserves one hour when the end
+            time is blank.
           </p>
           {showCalendarReturn === "cancelled" && (
             <p role="status">Calendar access wasn’t granted.</p>

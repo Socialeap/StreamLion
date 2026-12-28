@@ -15,7 +15,7 @@ import {
 import { managedAppend } from "./coordination-engine.js";
 import {
   CALENDAR_SCOPE,
-  insertProjectCalendarEvent,
+  syncProjectCalendar,
   projectCalendarEvent,
 } from "./google-calendar.js";
 const SESSION = "__Host-streamlion-session";
@@ -913,10 +913,10 @@ export async function handleGoogle({ request, env, params }) {
     if (route === "calendar/event" && request.method === "POST") {
       if (!(await ownerCalendarAvailable(env, row)))
         return json({ error: "Google Calendar is unavailable." }, 403);
-      const body = await limitedBody(request, 4096);
+      const body = await limitedBody(request, 65536);
       let event;
       try {
-        event = await projectCalendarEvent(JSON.parse(decoder.decode(body)));
+        event = await projectCalendarEvent(JSON.parse(decoder.decode(body)), origin(env));
       } catch (e) {
         return json(
           {
@@ -937,7 +937,7 @@ export async function handleGoogle({ request, env, params }) {
           },
           403,
         );
-      const result = await insertProjectCalendarEvent(
+      const result = await syncProjectCalendar(
         event,
         async (url, options) => {
           const latest = await getSession(request, env);
