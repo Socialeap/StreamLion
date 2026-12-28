@@ -174,7 +174,7 @@ test("the header manual preserves an unfinished project and remains available fr
   assert.ok(ui.getByRole("dialog"));
   fireEvent.click(ui.getByRole("button", { name: "Close provider manual" }));
 });
-test("reviewed confirmed project creates a Calendar event after the project save, with an independent retry", async (t) => {
+test("reviewed project blocks wrong-branch directions and syncs after a matching map check", async (t) => {
   t.after(cleanup);
   localStorage.clear();
   const project = {
@@ -185,6 +185,10 @@ test("reviewed confirmed project creates a Calendar event after the project save
     endLocal: "2026-07-17T10:45",
     timeZone: "America/New_York",
     appointmentStatus: "proposed",
+    address: "42 Main Street",
+    city: "Fixtureville",
+    region: "NY",
+    postal: "10001",
   };
   const workspace = await loadWorkspace();
   await saveWorkspace({
@@ -210,23 +214,27 @@ test("reviewed confirmed project creates a Calendar event after the project save
       );
       assert.equal(saved.reviewState, "reviewed");
       assert.equal(saved.appointmentStatus, "confirmed");
-      assert.deepEqual(JSON.parse(options.body), {
-        projectId: project.id,
-        title: project.title,
-        startLocal: project.startLocal,
-        endLocal: project.endLocal,
-        timeZone: project.timeZone,
-        appointmentStatus: "confirmed",
+      const fields = JSON.parse(options.body);
+      assert.equal(fields.address, project.address);
+      assert.equal(fields.postal, project.postal);
+      attempts++;
+      if (!fields.check) return Response.json({ result: "review" });
+      assert.deepEqual(fields.check, {
+        street: "42 Main Street",
+        postal: "10001",
+        placeId: "",
       });
-      return ++attempts === 1
-        ? Response.json(
-            { error: "Calendar fixture temporarily unavailable." },
-            { status: 503 },
-          )
-        : Response.json({
-            result: "created",
-            link: "https://calendar.google.com/calendar/event?eid=fixture",
-          });
+      if (attempts === 2)
+        return Response.json(
+          { error: "Calendar fixture temporarily unavailable." },
+          { status: 503 },
+        );
+      return Response.json({
+        result: "synced",
+        directions:
+          "https://www.google.com/maps/dir/?api=1&destination=42+Main+Street",
+        link: "https://calendar.google.com/calendar/event?eid=fixture",
+      });
     }
     return new Response(null, { status: 404 });
   });
@@ -259,14 +267,42 @@ test("reviewed confirmed project creates a Calendar event after the project save
     target: { value: "confirmed" },
   });
   confirm();
+  const preview = await ui.findByRole("link", {
+    name: "Check address in Google Maps",
+  });
+  assert.equal(
+    ui.queryByRole("link", { name: "Directions", exact: true }),
+    null,
+  );
+  const submit = ui.getByRole("button", {
+    name: "Confirm visit and sync to Calendar",
+  });
+  assert.equal(submit.disabled, true);
+  fireEvent.click(preview);
+  const street = ui.getByLabelText("Street address shown on the map");
+  fireEvent.change(street, { target: { value: "420 Main Street" } });
+  fireEvent.change(ui.getByLabelText("Postal code shown on the map"), {
+    target: { value: "10001" },
+  });
+  fireEvent.click(submit);
+  await ui.findByText(/differs from the booking/);
+  assert.equal(attempts, 1);
+  fireEvent.change(street, { target: { value: "42 Main Street" } });
+  fireEvent.click(submit);
   await ui.findByText("Calendar fixture temporarily unavailable.");
-  fireEvent.click(ui.getByRole("button", { name: "Retry Google Calendar" }));
-  await ui.findByText("Added to Google Calendar.");
+  fireEvent.click(
+    ui.getByRole("button", { name: "Confirm visit and sync to Calendar" }),
+  );
+  await ui.findByText("Synced to Google Calendar.");
   assert.equal(
     ui.getByRole("link", { name: "Open Google Calendar event" }).href,
     "https://calendar.google.com/calendar/event?eid=fixture",
   );
-  assert.equal(attempts, 2);
+  assert.match(
+    ui.getByRole("link", { name: "Directions", exact: true }).href,
+    /42\+Main/,
+  );
+  assert.equal(attempts, 3);
 });
 test.after(() => {
   globalThis.fetch = originalFetch;

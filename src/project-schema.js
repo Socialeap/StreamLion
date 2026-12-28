@@ -322,10 +322,10 @@ export function validateFields(input, { requireTitle = true } = {}) {
     );
   if (
     result.appointmentStatus &&
-    !["proposed", "confirmed"].includes(result.appointmentStatus)
+    !["proposed", "confirmed", "cancelled"].includes(result.appointmentStatus)
   )
     throw new ProjectFieldValidationError(
-      "Appointment status must be proposed or confirmed.",
+      "Appointment status must be proposed, confirmed, or cancelled.",
     );
   return result;
 }

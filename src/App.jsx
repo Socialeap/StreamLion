@@ -80,7 +80,7 @@ import {
   reserveFieldFileId,
   retainFieldFile,
   signOutGoogleSession,
-  addProjectToGoogleCalendar,
+  syncGoogleCalendarVisit,
   googleCalendarSettings,
 } from "./google";
 import { makeRevision, toLocalNote, validateNote } from "./workbook";
@@ -90,6 +90,7 @@ import {
   noteControlsFor,
   visibleProjects,
 } from "./project-routing";
+import { visitAddress } from "./visit-address.js";
 const selectedWorkbookKey = "streamlion-selected-workbook-v1";
 function rememberedWorkbook() {
   try {
@@ -113,15 +114,24 @@ function requestedPage() {
 }
 function calendarScheduleReady(project) {
   return (
-    project.appointmentStatus === "confirmed" &&
-    !!project.startLocal &&
-    !!project.timeZone
+    project.appointmentStatus === "cancelled" ||
+    (project.appointmentStatus === "confirmed" &&
+      !!project.startLocal &&
+      !!project.timeZone)
   );
 }
 function calendarAttemptKey(id, schedule) {
   return JSON.stringify([
     googleAccount(),
     id,
+    schedule.appointmentStatus,
+    schedule.title,
+    visitAddress(schedule),
+    schedule.contact1Name,
+    schedule.contact1Phone,
+    schedule.contact2Name,
+    schedule.contact2Phone,
+    schedule.accessInstructions,
     schedule.startLocal,
     schedule.endLocal || "",
     schedule.timeZone,
@@ -130,6 +140,9 @@ function calendarAttemptKey(id, schedule) {
 
 export default function App() {
   const entryPage = useRef(requestedPage());
+  const linkedProject = useRef(
+    new URLSearchParams(window.location.search).get("project") || "",
+  );
   const newerVersion = useSyncExternalStore(subscribeUpdate, updateReady);
   const [local, setLocal] = useState(emptyWorkspace),
     current = useRef(null),
@@ -162,6 +175,7 @@ export default function App() {
   const [workspaceAccessRequired, setWorkspaceAccessRequired] = useState(false);
   const [checkingConnection, setCheckingConnection] = useState(true);
   const [calendarAttempt, setCalendarAttempt] = useState(null);
+  const calendarRequest = useRef(null);
   const [calendarReturn] = useState(() =>
     new URLSearchParams(window.location.search).get("calendar"),
   );
@@ -435,6 +449,26 @@ export default function App() {
     }
   }, [selected, bookId, remote]);
   const active = workspace.jobs.find((j) => j.id === selected);
+  const calendarSettings = googleCalendarSettings();
+  const calendarKey = active ? calendarAttemptKey(active.id, active) : "";
+  useEffect(() => {
+    if (
+      page === "Project home" &&
+      active?.reviewState === "reviewed" &&
+      calendarSettings.connected &&
+      calendarAttempt?.key !== calendarKey
+    )
+      void syncVisit(active.id, active, "inspect");
+  }, [page, calendarKey, calendarSettings.connected]);
+  useEffect(() => {
+    const projectId = linkedProject.current;
+    if (projectId && workspace.jobs.some((job) => job.id === projectId)) {
+      linkedProject.current = "";
+      setSelected(projectId);
+      setWelcomeOpen(false);
+      setPage("Project home");
+    }
+  }, [workspace.jobs]);
   const noteControls = noteControlsFor(active, bookId, remote);
   async function commit(change, audio) {
     if (writing.current) throw new Error("Another save is in progress. Retry.");
@@ -473,9 +507,9 @@ export default function App() {
     }
     if (restoring) {
       try {
-        const savedProject = localStorage.getItem(
-          `streamlion-last-project:${id}`,
-        );
+        const savedProject =
+          linkedProject.current ||
+          localStorage.getItem(`streamlion-last-project:${id}`);
         if (
           !navigation.current.selected &&
           data.Projects.some(
@@ -485,6 +519,10 @@ export default function App() {
               !project.deletedAt,
           )
         ) {
+          if (linkedProject.current) {
+            linkedProject.current = "";
+            setWelcomeOpen(false);
+          }
           setSelected(savedProject);
           if (
             navigation.current.page === "Projects" &&
@@ -611,20 +649,23 @@ export default function App() {
       setSyncBusy(false);
     }
   }
-  async function addCalendarEvent(id, schedule) {
+  async function syncVisit(id, schedule, action = "sync", check) {
     if (!googleCalendarSettings().connected || !calendarScheduleReady(schedule))
       return;
     const key = calendarAttemptKey(id, schedule);
+    if (calendarRequest.current?.key === key) return;
+    const request = { key };
+    calendarRequest.current = request;
     setCalendarAttempt({ key, busy: true });
     try {
-      const result = await addProjectToGoogleCalendar(id, schedule);
-      setCalendarAttempt((attempt) =>
-        attempt?.key === key ? { key, ...result } : attempt,
-      );
+      const result = await syncGoogleCalendarVisit(id, schedule, action, check);
+      if (calendarRequest.current === request)
+        setCalendarAttempt({ key, ...result });
     } catch (e) {
-      setCalendarAttempt((attempt) =>
-        attempt?.key === key ? { key, error: e.message } : attempt,
-      );
+      if (calendarRequest.current === request)
+        setCalendarAttempt({ key, error: e.message });
+    } finally {
+      if (calendarRequest.current === request) calendarRequest.current = null;
     }
   }
   async function retryPending() {
@@ -667,7 +708,7 @@ export default function App() {
         setEditing(null);
         setPage("Project home");
         if (op.revision.reviewState === "reviewed")
-          void addCalendarEvent(op.revision.recordId, op.revision);
+          void syncVisit(op.revision.recordId, op.revision);
       } else {
         if (
           current.current.notes.some(
@@ -757,7 +798,7 @@ export default function App() {
     if (reviewed) {
       setEditing(null);
       setPage("Project home");
-      void addCalendarEvent(id, fields);
+      void syncVisit(id, fields);
     } else {
       setEditing((previous) =>
         previous
@@ -1312,6 +1353,7 @@ export default function App() {
             savedNotice={editing.savedNotice}
             bookId={bookId}
             googleReady={!!remote && hasGoogleSession()}
+            calendarAvailable={calendarSettings.available}
             defaults={providerDefaults(profile)}
             usualDeliverables={profile?.deliverables}
             onSave={saveProject}
@@ -1398,16 +1440,17 @@ export default function App() {
             project={active}
             calendar={
               active.reviewState === "reviewed" &&
-              calendarScheduleReady(active) &&
-              googleCalendarSettings().available
+              calendarSettings.available &&
+              ["confirmed", "cancelled"].includes(active.appointmentStatus)
                 ? {
-                    connected: googleCalendarSettings().connected,
+                    connected: calendarSettings.connected,
+                    ready: calendarScheduleReady(active),
                     attempt:
-                      calendarAttempt?.key ===
-                      calendarAttemptKey(active.id, active)
+                      calendarAttempt?.key === calendarKey
                         ? calendarAttempt
                         : null,
-                    onAdd: () => addCalendarEvent(active.id, active),
+                    onSync: (check) =>
+                      syncVisit(active.id, active, "sync", check),
                     onConnect: () => navigate("Connections"),
                   }
                 : null

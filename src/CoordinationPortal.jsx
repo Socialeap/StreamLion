@@ -2335,13 +2335,15 @@ function JobPanel({
           <div>
             <span>Appointment</span>
             <strong>
-              {job.fields.startLocal
-                ? (job.fields.appointmentStatus === "confirmed"
-                    ? ""
-                    : "Proposed · ") +
-                  job.fields.startLocal.replace("T", " ") +
-                  (job.fields.timeZone ? " · " + job.fields.timeZone : "")
-                : "Visit not scheduled"}
+              {job.fields.appointmentStatus === "cancelled"
+                ? "Visit cancelled"
+                : job.fields.startLocal
+                  ? (job.fields.appointmentStatus === "confirmed"
+                      ? ""
+                      : "Proposed · ") +
+                    job.fields.startLocal.replace("T", " ") +
+                    (job.fields.timeZone ? " · " + job.fields.timeZone : "")
+                  : "Visit not scheduled"}
             </strong>
           </div>
         </div>

@@ -1,44 +1,45 @@
-# Google Calendar project confirmation
+# Owner-only Calendar visit pilot
 
-With Calendar connected, saving a reviewed project whose appointment is Confirmed
-creates a private event on the signed-in Google account's primary calendar.
-Drafts and proposed visits stay off the calendar. The event uses the confirmed
-end when supplied and a one-hour block otherwise. A visit during an ambiguous
-or skipped daylight-saving time needs an unambiguous local time before it can
-be added.
+The reviewed project is saved first. In Project home, open the Maps preview and
+enter the pin's street address and postal code. Compare its city and region with
+the assignment and confirm any unit or entrance details with the booking. A
+missing or different street or postal code blocks the Calendar write. The pilot
+uses a manual review in Google Maps and does not need a Places API key. A reviewer
+may supply a known Google Maps place ID, or use the full booked street address.
 
-If Calendar cannot confirm the write, the project save still succeeds and the
-project home offers a retry. A stable event ID prevents a retry from creating a
-second event. An existing event at a different time is linked for manual
-rescheduling. This release creates events and leaves cancellation and
-rescheduling in Google Calendar. Previously saved projects can be added
-individually from their project home.
+StreamLion saves a private event to the connected account's primary calendar.
+Its Location field and the Directions links use the checked address. The event
+includes the scheduled local time and time zone, a link to the project, and any
+saved on-site phone, contact and arrival details. A blank end time reserves one
+hour. Ambiguous or skipped daylight-saving times require correction.
+
+Calendar stores the site confirmation with the matching event. StreamLion reads
+it back when the project opens on another device. Saving a revised appointment
+at the same address updates the existing event. An address change requires a
+new check and clears the previous Calendar directions when Calendar is reachable.
+To cancel, select Cancelled in the Visit step and save the reviewed project.
+Proposed visits and drafts do not create events. When Calendar cannot confirm
+a change, the project save succeeds and Project home shows the retry.
 
 ## Release and acceptance
 
-- Review the frontend confirmation and Connections changes, both privacy-page
-  copies, and the Cloudflare Pages Function and Google Calendar client on the
-  exact candidate. D1 schema and existing OAuth callback URL stay the same.
-- After approval, use the existing StreamLion Google Cloud project. Enable the
-  Google Calendar API and add
-  `https://www.googleapis.com/auth/calendar.events.owned` to the OAuth consent
-  configuration. Complete any Google verification required for the intended
-  audience. Calendar requests its own opt-in grant in Connections, scoped to
-  the current StreamLion Google session. No new client or secret is required.
-- Verify the approved merged SHA before Cloudflare release. Ship the Pages
-  Functions and frontend from that source. Keep `ENABLE_GOOGLE_CALENDAR` unset
-  until Google setup, privacy copy and production activation are approved. Set
-  it to `owner-only` for the consent demo. The live owner enrollment and verified
-  Google session must match. Other users cannot start consent or create events.
-  Remove the flag to disable Calendar for everyone. A separate reviewed release
-  is required for broader access after Google approves the scope.
-- Verify the served revision and both privacy routes. In an authorized test
-  account on the deployed origin, connect Calendar, save a synthetic confirmed
-  visit in a different time zone from the device, and check the exact start,
-  end and time zone in Google Calendar. Save again and verify there is one
-  event. Try a proposed visit, Calendar denial and disabling Calendar. Verify
-  that project saves still work, and delete the synthetic event in Calendar
-  when the test is complete.
+- Review and merge the exact candidate first. Then release Cloudflare Pages
+  Functions and frontend through their respective gates. There are no new
+  environment variables, API keys, scope changes or D1 migrations.
+- Confirm the deployed Calendar flag is `owner-only`, the existing Google Cloud
+  project has Calendar API and `calendar.events.owned` configured, and both
+  privacy routes explain exactly what StreamLion stores in Calendar. The
+  enrolled owner and current Google account must match. Deactivating the flag
+  disables consent and Calendar writes for everyone.
+- On the owner's Pixel, use a synthetic project with a confirmed future time
+  and two same-town branches. Check that entering the other branch displays an
+  address mismatch, that only the matching address is written, and that both
+  project and Calendar Directions open the matching Maps destination. Verify
+  the Calendar event's Location, time zone, contact and project link.
+- Reschedule and check there is one event. Change the street and check the
+  original directions are removed until re-confirmed. Cancel the visit and
+  verify the event is gone. Verify a proposed visit creates no event, and
+  Calendar denial leaves the project available for retry.
 
-[Google Calendar scope reference](https://developers.google.com/workspace/calendar/api/auth)
-and [event creation reference](https://developers.google.com/workspace/calendar/api/v3/reference/events/insert).
+[Calendar authorization scopes](https://developers.google.com/workspace/calendar/api/auth)
+and [Maps URLs](https://developers.google.com/maps/documentation/urls/get-started).

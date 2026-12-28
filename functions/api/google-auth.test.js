@@ -1459,21 +1459,23 @@ test("Calendar creates one private event, verifies duplicate retries and stops a
     const path =
       "https://www.googleapis.com/calendar/v3/calendars/primary/events";
     if (options.method === "GET") {
+      if (!saved) return new Response(null, { status: 404 });
       assert.equal(url, path + "/" + saved.id);
       return Response.json(saved);
     }
-    assert.equal(url, path);
+    assert.equal(url, (saved ? path + "/" + saved.id : path) + "?sendUpdates=none");
+    if (saved) assert.equal(options.headers["If-Match"], saved.etag);
     const event = JSON.parse(options.body);
-    if (saved) {
-      assert.equal(event.id, saved.id);
-      return Response.json({}, { status: 409 });
-    }
-    assert.equal(event.start.dateTime, "2026-07-17T13:15:00.000Z");
+    assert.equal(event.start.dateTime, saved
+      ? "2026-07-17T16:15:00.000Z"
+      : "2026-07-17T13:15:00.000Z");
     assert.equal(event.start.timeZone, "America/New_York");
     assert.equal(event.visibility, "private");
     assert.equal(event.attendees, undefined);
     saved = {
+      ...saved,
       ...event,
+      etag: "fixture-etag",
       htmlLink: "https://www.google.com/calendar/event?eid=fixture",
     };
     return Response.json(saved);
@@ -1484,6 +1486,10 @@ test("Calendar creates one private event, verifies duplicate retries and stops a
     timeZone: "America/New_York",
     startLocal: "2026-07-17T09:15",
     appointmentStatus: "confirmed",
+    address: "42 Main Street",
+    city: "Fixtureville",
+    region: "NY",
+    postal: "10001",
   };
   const send = (fields = {}) =>
     f.request("calendar/event", {
@@ -1493,11 +1499,14 @@ test("Calendar creates one private event, verifies duplicate retries and stops a
     });
   assert.equal((await send({ appointmentStatus: "proposed" })).status, 400);
   assert.equal(fetchMock.mock.callCount(), 0);
-  assert.equal((await (await send()).json()).result, "created");
-  assert.equal((await (await send()).json()).result, "existing");
+  assert.equal((await (await send()).json()).result, "review");
+  const check = { street: "42 Main Street", postal: "10001" };
+  assert.equal((await send({ check: { ...check, street: "420 Main Street" } })).status, 400);
+  assert.equal((await (await send({ check })).json()).result, "synced");
+  assert.equal((await (await send({ action: "inspect" })).json()).result, "synced");
   assert.equal(
     (await (await send({ startLocal: "2026-07-17T12:15" })).json()).result,
-    "different",
+    "synced",
   );
   assert.equal(
     (

@@ -9,6 +9,7 @@ import {
 import { folderLocation } from "./folder-location.js";
 import { folderAdapter } from "./drive-folders.js";
 import { fetchRead } from "./network.js";
+import { VISIT_ADDRESS_FIELDS } from "./visit-address.js";
 const SCOPE = "https://www.googleapis.com/auth/drive.file";
 const COORDINATED_SAVE_GUIDANCE = new Map([
   [
@@ -262,12 +263,22 @@ export async function disableGoogleCalendar() {
   persistentSession = { ...persistentSession, calendarConnected: false };
 }
 
-export async function addProjectToGoogleCalendar(id, schedule) {
+export async function syncGoogleCalendarVisit(id, schedule, action, check) {
   const response = await sessionRequest("calendar/event", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       projectId: id,
+      action,
+      check,
+      ...Object.fromEntries(
+        VISIT_ADDRESS_FIELDS.map((key) => [key, schedule[key]]),
+      ),
+      contact1Name: schedule.contact1Name,
+      contact1Phone: schedule.contact1Phone,
+      contact2Name: schedule.contact2Name,
+      contact2Phone: schedule.contact2Phone,
+      accessInstructions: schedule.accessInstructions,
       title: schedule.title,
       startLocal: schedule.startLocal,
       endLocal: schedule.endLocal,
@@ -280,7 +291,7 @@ export async function addProjectToGoogleCalendar(id, schedule) {
     persistentSession = { ...persistentSession, calendarConnected: false };
   if (
     !response.ok ||
-    !["created", "existing", "different"].includes(data.result)
+    !["synced", "review", "pending", "cancelled"].includes(data.result)
   )
     throw new Error(
       data.error ||
