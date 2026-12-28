@@ -111,8 +111,16 @@ function requestedPage() {
     ? page
     : "";
 }
+const pendingProjectKey = "streamlion-pending-project";
 function requestedProject() {
-  const id = new URLSearchParams(window.location.search).get("project");
+  let id = new URLSearchParams(window.location.search).get("project");
+  if (id === null) {
+    try {
+      id = window.sessionStorage.getItem(pendingProjectKey);
+    } catch {
+      // The link still works in the current page when storage is unavailable.
+    }
+  }
   return /^job-[\w-]{1,96}$/.test(id || "") ? id : "";
 }
 function calendarScheduleReady(project) {
@@ -135,7 +143,9 @@ function calendarAttemptKey(id, schedule) {
 export default function App() {
   const entryPage = useRef(requestedPage());
   const entryProject = useRef(
-    entryPage.current === "Projects" ? requestedProject() : "",
+    !entryPage.current || entryPage.current === "Projects"
+      ? requestedProject()
+      : "",
   );
   const newerVersion = useSyncExternalStore(subscribeUpdate, updateReady);
   const [local, setLocal] = useState(emptyWorkspace),
@@ -205,6 +215,13 @@ export default function App() {
       (page !== "Projects" || !!editing),
   );
   useEffect(() => {
+    if (entryProject.current) {
+      try {
+        window.sessionStorage.setItem(pendingProjectKey, entryProject.current);
+      } catch {
+        // The current page retains the destination in memory.
+      }
+    }
     if (requestedPage()) {
       const url = new URL(window.location.href);
       url.searchParams.delete("page");
@@ -495,6 +512,11 @@ export default function App() {
         setSelected(linked.recordId);
         setPage("Project home");
         entryProject.current = "";
+        try {
+          window.sessionStorage.removeItem(pendingProjectKey);
+        } catch {
+          // Storage is optional.
+        }
       } else {
         setError(
           "The linked project isn't in this workbook. Choose its workbook in Connections.",

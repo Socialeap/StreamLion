@@ -200,9 +200,11 @@ test("one photography template choice creates the client brief and both visits i
   assert.notDeepEqual(photos[0].evidence, photos[1].evidence);
 });
 
-test("a client brief opens its verified provider project even when another project was last used", async (t) => {
+test("a client brief survives Google reconnection and opens the intended project", async (t) => {
   t.after(cleanup);
   t.after(() => window.history.replaceState(null, "", "/"));
+  t.after(() => window.sessionStorage.clear());
+  window.sessionStorage.clear();
   localStorage.clear();
   localStorage.setItem("streamlion-last-project:book-pilot", "job-previous");
   window.history.replaceState(null, "", "/?page=Projects&project=job-linked");
@@ -223,6 +225,7 @@ test("a client brief opens its verified provider project even when another proje
       "reviewed",
     ),
   ];
+  let connected = false;
   t.mock.method(globalThis, "fetch", async (url) => {
     if (url === "/api/purchase/status")
       return Response.json({
@@ -233,7 +236,7 @@ test("a client brief opens its verified provider project even when another proje
     if (url === "/api/google/session")
       return Response.json({
         enabled: true,
-        connected: true,
+        connected,
         subject: "pilot-provider",
         account: "provider@example.com",
         bookId: "book-pilot",
@@ -264,9 +267,20 @@ test("a client brief opens its verified provider project even when another proje
     }
     return Response.json({ managed: false });
   });
+  const disconnected = render(<App />);
+  await disconnected.findByText(
+    "Connect Google to open the linked project in its workbook.",
+  );
+  disconnected.unmount();
+  connected = true;
+  window.history.replaceState(null, "", "/?google=connected");
   const ui = render(<App />);
   await ui.findByRole("heading", { name: "Agreed retail build-out" });
   assert.ok(ui.getByRole("heading", { name: "Baseline visit checklist" }));
+  assert.equal(
+    window.sessionStorage.getItem("streamlion-pending-project"),
+    null,
+  );
   assert.equal(ui.queryByRole("heading", { name: "Previous project" }), null);
 });
 
