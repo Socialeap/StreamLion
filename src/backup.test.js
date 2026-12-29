@@ -18,6 +18,7 @@ import { makeRevision } from "./workbook.js";
 import { validateFields } from "./project-schema.js";
 import { readDraft } from "./drafts.js";
 import { readWorkflow, validateWorkflow } from "./workflow.js";
+import { newFieldRecord } from "./field-records.js";
 const dom = new JSDOM("", { url: "https://app.example" });
 globalThis.localStorage = dom.window.localStorage;
 async function reset() {
@@ -130,6 +131,42 @@ test("complete backup restores drafts, site copies, outbox identities and exact 
   assert.equal((await loadWorkspace()).jobs.length, 1);
   assert.equal((await loadWorkspace()).notes.length, 1);
 });
+test("a field video retains its area, name and original bytes through backup", async () => {
+  const db = await reset();
+  const clip = new Blob(["original clip"], { type: "video/mp4" });
+  const note = newFieldRecord(
+    {
+      jobId: "job",
+      area: "Follow-up visit · V01 storefront exterior",
+      fileName: "storefront.mp4",
+    },
+    "",
+    clip,
+  );
+  await db.put(
+    "workspace",
+    {
+      version: 1,
+      revision: 1,
+      jobs: [{ id: "job", title: "Retail rehearsal" }],
+      notes: [note],
+    },
+    "current",
+  );
+  await db.put("audio", clip, note.audioId);
+  const backup = await createBackup();
+  assert.equal((await inspectBackup(backup)).summary.files, 1);
+  await reset();
+  await restoreBackup(backup);
+  const [restored] = (await loadWorkspace()).notes;
+  assert.equal(restored.area, note.area);
+  assert.equal(restored.fileName, "storefront.mp4");
+  assert.equal(restored.sourceText, "Video: storefront.mp4");
+  const original = await getAudio(restored.audioId);
+  assert.equal(original.type, "video/mp4");
+  assert.equal(await original.text(), "original clip");
+});
+
 test("damaged backups and record collisions preserve existing data and drafts", async () => {
   const backup = await fixture();
   const value = JSON.parse(await backup.text());

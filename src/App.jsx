@@ -1549,7 +1549,7 @@ export default function App() {
               }}
               onAdd={addNote}
               onAudio={addNote}
-              onPhoto={addNote}
+              onMedia={addNote}
               initialArea={areaHint}
               onBackToChecklist={
                 areaHint?.projectId === selected && active

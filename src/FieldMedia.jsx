@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getAudio, download } from "./storage";
 import { readFieldFile } from "./google";
+import { fieldFileExtension } from "./field-media.js";
 
 export default function FieldMedia({ note }) {
   const [blob, setBlob] = useState(null),
@@ -34,7 +35,7 @@ export default function FieldMedia({ note }) {
     setError("");
     try {
       const file = await readFieldFile(note.audioUrl);
-      if (!/^(audio|image)\//.test(file.type))
+      if (!/^(audio|image|video)\//.test(file.type))
         throw new Error("Preview is unavailable. Open the file in Drive.");
       setBlob(file);
     } catch (e) {
@@ -68,6 +69,20 @@ export default function FieldMedia({ note }) {
           }
         />
       )}
+      {url && blob.type.startsWith("video/") && (
+        <video
+          controls
+          playsInline
+          preload="metadata"
+          src={url}
+          aria-label={`Field video: ${note.area}`}
+          onError={() =>
+            setError(
+              "This video format cannot be previewed here. Download the original or open it in Drive.",
+            )
+          }
+        />
+      )}
       <div className="actions">
         {blob && (
           <button
@@ -75,7 +90,7 @@ export default function FieldMedia({ note }) {
               download(
                 blob,
                 note.fileName ||
-                  `streamlion-${note.id}.${blob.type.startsWith("image/") ? "jpg" : blob.type.includes("mp4") ? "m4a" : "webm"}`,
+                  `streamlion-${note.id}.${fieldFileExtension(blob.type)}`,
               )
             }
           >

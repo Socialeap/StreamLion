@@ -219,4 +219,61 @@ test("evidence hints cannot replace another project's or workbook's saved area",
   assert.equal(ui.getByLabelText("Note").value, "Other workbook draft");
   cleanup();
 });
+test("field photos and videos offer separate camera and saved-file inputs", async () => {
+  localStorage.clear();
+  const saved = [];
+  const ui = render(
+    <Notes
+      workspace={{ jobs: [{ id: "A", title: "Retail rehearsal" }], notes: [] }}
+      selected="A"
+      allowAudio={false}
+      onCaptureBusy={() => {}}
+      onMedia={async (record, file) => saved.push({ record, file })}
+    />,
+  );
+  try {
+    const takePhoto = ui.getByLabelText("Take photo");
+    const savedPhoto = ui.getByLabelText("Choose saved photo");
+    const recordVideo = ui.getByLabelText("Record video");
+    const savedVideo = ui.getByLabelText("Choose saved video");
+    assert.equal(takePhoto.getAttribute("capture"), "environment");
+    assert.equal(recordVideo.getAttribute("capture"), "environment");
+    assert.equal(savedPhoto.hasAttribute("capture"), false);
+    assert.equal(savedVideo.hasAttribute("capture"), false);
+    assert.equal(savedVideo.disabled, true);
+
+    fireEvent.change(ui.getByLabelText("Area"), {
+      target: { value: "Follow-up visit · V01 storefront exterior" },
+    });
+    for (const [input, type, name] of [
+      [takePhoto, "image/jpeg", "camera.jpg"],
+      [savedPhoto, "image/png", "saved.png"],
+      [recordVideo, "video/mp4", "camera.mp4"],
+      [savedVideo, "video/quicktime", "saved.mov"],
+    ]) {
+      assert.equal(input.accept, type.split("/")[0] + "/*");
+      assert.equal(input.disabled, false);
+      const file = new dom.window.File(["field media"], name, { type });
+      await act(async () =>
+        fireEvent.change(input, { target: { files: [file] } }),
+      );
+      assert.deepEqual(saved.at(-1), {
+        record: {
+          jobId: "A",
+          area: "Follow-up visit · V01 storefront exterior",
+          fileName: name,
+        },
+        file,
+      });
+    }
+    await act(async () =>
+      fireEvent.change(savedVideo, { target: { files: [saved[0].file] } }),
+    );
+    assert.equal(saved.length, 4);
+    assert.equal(ui.getByRole("alert").textContent, "Choose a video file.");
+  } finally {
+    cleanup();
+  }
+});
+
 test.after(() => dom.window.close());

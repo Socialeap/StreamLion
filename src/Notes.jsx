@@ -6,6 +6,14 @@ import Recorder from "./Recorder";
 import { measurementText, isMeasurementRecord } from "./measurements.js";
 import FieldMedia from "./FieldMedia";
 import { WORKFLOW_AREA, readWorkflow } from "./workflow";
+
+const fieldMediaChoices = [
+  { label: "Take photo", type: "image", capture: "environment" },
+  { label: "Choose saved photo", type: "image" },
+  { label: "Record video", type: "video", capture: "environment" },
+  { label: "Choose saved video", type: "video" },
+];
+
 function Note({ note, onRevise, onReview, captureBusy }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(note.text);
@@ -143,7 +151,7 @@ export default function Notes({
   captureBusy,
   draftScope = "local",
   allowAudio = true,
-  onPhoto,
+  onMedia,
   onBackToChecklist,
   initialArea = null,
 }) {
@@ -211,6 +219,32 @@ export default function Notes({
       setError(e.message);
     } finally {
       setBusy(false);
+    }
+  }
+  async function addMedia(event, type) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    input.value = "";
+    if (!file.type.startsWith(`${type}/`)) {
+      setError(
+        type === "image" ? "Choose a photo file." : "Choose a video file.",
+      );
+      return;
+    }
+    setBusy(true);
+    setError("");
+    onCaptureBusy(true);
+    try {
+      await onMedia(
+        { jobId: selected, area: area.trim(), fileName: file.name },
+        file,
+      );
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+      onCaptureBusy(false);
     }
   }
   return (
@@ -292,42 +326,33 @@ export default function Notes({
                   </p>
                 )}
               </form>
-              {onPhoto && (
-                <label className="field-photo-input">
-                  Add a field photo
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    disabled={busy || captureBusy || !selected || !area.trim()}
-                    onChange={async (event) => {
-                      const file = event.target.files?.[0];
-                      if (!file) return;
-                      setBusy(true);
-                      setError("");
-                      onCaptureBusy(true);
-                      try {
-                        await onPhoto(
-                          {
-                            jobId: selected,
-                            area: area.trim(),
-                            fileName: file.name,
-                          },
-                          file,
-                        );
-                      } catch (e) {
-                        setError(e.message);
-                      } finally {
-                        setBusy(false);
-                        onCaptureBusy(false);
-                        event.target.value = "";
-                      }
-                    }}
-                  />
+              {onMedia && (
+                <div className="field-media-inputs">
+                  <div
+                    className="field-media-choices"
+                    role="group"
+                    aria-label="Add photo or video"
+                  >
+                    {fieldMediaChoices.map(({ label, type, capture }) => (
+                      <label className="field-media-choice" key={label}>
+                        {label}
+                        <input
+                          type="file"
+                          accept={`${type}/*`}
+                          capture={capture}
+                          disabled={
+                            busy || captureBusy || !selected || !area.trim()
+                          }
+                          onChange={(event) => addMedia(event, type)}
+                        />
+                      </label>
+                    ))}
+                  </div>
                   <small>
-                    Choose an area. Up to 5 MB per photo or recording.
+                    Choose an area first. Up to 5 MB per file. Use short video
+                    clips.
                   </small>
-                </label>
+                </div>
               )}
               {allowAudio ? (
                 <Recorder

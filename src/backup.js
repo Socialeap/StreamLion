@@ -235,7 +235,7 @@ export async function createBackup() {
       !id(mediaKeys[index]) ||
       blob.size < 1 ||
       blob.size > 5 * 1024 * 1024 ||
-      !/^(audio|image)\//.test(blob.type)
+      !/^(audio|image|video)\//.test(blob.type)
     )
       throw new Error(
         "A field file could not be backed up. Download its original before continuing.",
@@ -307,7 +307,7 @@ export async function inspectBackup(file) {
       entry.size > 5 * 1024 * 1024 ||
       typeof entry.base64 !== "string" ||
       entry.base64.length > 7 * 1024 * 1024 ||
-      !/^(audio|image)\/[\w.+-]+(?:;[\w=.+-]+)*$/.test(entry.type)
+      !/^(audio|image|video)\/[\w.+-]+(?:;[\w=.+-]+)*$/.test(entry.type)
     )
       throw new Error("Invalid backup field file.");
     const bytes = Uint8Array.from(atob(entry.base64), (letter) =>

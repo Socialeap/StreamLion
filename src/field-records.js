@@ -1,5 +1,6 @@
 import { validateNote } from "./workbook.js";
 import { WORKFLOW_AREA } from "./workflow.js";
+import { fieldFileExtension } from "./field-media.js";
 
 export function newFieldRecord(context, bookId = "", blob, reservedId) {
   if (
@@ -12,21 +13,21 @@ export function newFieldRecord(context, bookId = "", blob, reservedId) {
     blob &&
     (!blob.size ||
       blob.size > 5 * 1024 * 1024 ||
-      !/^(audio|image)\//.test(blob.type))
+      !/^(audio|image|video)\//.test(blob.type))
   )
-    throw new Error(
-      "Choose a photo or voice memo up to 5 MB. Short voice memos work best.",
-    );
+    throw new Error("Choose a photo, video, or voice memo up to 5 MB.");
   if (
     reservedId !== undefined &&
     (typeof reservedId !== "string" || !/^[\w-]{1,100}$/.test(reservedId))
   )
     throw new Error("Invalid field record save identity.");
   const id = reservedId || crypto.randomUUID();
+  const mediaType = blob?.type.split("/")[0];
+  const mediaLabel = { image: "Photo", video: "Video" }[mediaType];
   const text =
     context.text ||
-    (blob?.type.startsWith("image/")
-      ? `Photo: ${context.fileName || context.area.trim()}`
+    (mediaLabel
+      ? `${mediaLabel}: ${context.fileName || context.area.trim()}`
       : "");
   if (!text && !blob) throw new Error("Add a note or field file.");
   if (text.length > 10000)
@@ -47,7 +48,7 @@ export function newFieldRecord(context, bookId = "", blob, reservedId) {
           mediaType: blob.type,
           fileName:
             context.fileName ||
-            `StreamLion-${id}.${blob.type.startsWith("image/") ? "jpg" : blob.type.includes("mp4") ? "m4a" : "webm"}`,
+            `StreamLion-${id}.${fieldFileExtension(blob.type)}`,
         }
       : {}),
   };
