@@ -266,7 +266,11 @@ export function suggestTasks(
   return suggestions;
 }
 
-export function appendReviewedTasks(requirements, draft) {
+export function appendReviewedTasks(
+  requirements,
+  draft,
+  expandTask = (item) => [item],
+) {
   validateBriefDraft(draft);
   if (!draft.reviewed)
     throw new Error(
@@ -276,12 +280,18 @@ export function appendReviewedTasks(requirements, draft) {
   if (!selected.length)
     throw new Error("Select at least one requirement to add.");
   const key = (item) =>
-    [item.label, item.area, item.kind || "review", item.reading || ""]
+    [
+      item.label,
+      item.area,
+      item.kind || "review",
+      item.reading || "",
+      item.visitPhase || "",
+    ]
       .map(normalized)
       .join("|");
   const keys = new Set(requirements.map(key));
   const additions = [];
-  for (const item of selected) {
+  for (const item of selected.flatMap(expandTask)) {
     if (!item.label.trim())
       throw new Error("Give each selected requirement a clear name.");
     validateTaskDetails(item);

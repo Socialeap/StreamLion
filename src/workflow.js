@@ -223,24 +223,35 @@ function visitRequirements(project, template) {
   )
     return [];
   return template.visits
-    .flatMap(({ id, label: visitLabel }) =>
+    .flatMap((visit) =>
       work.map((item) => {
         const photo = item.label.match(
           /^(?:photograph|take photos? of)\s+(.+)$/i,
         );
-        return {
-          ...item,
-          id: `${id}-${item.id}`,
-          visitPhase: id,
-          kind: photo ? "capture" : "review",
-          area: photo
-            ? `${visitLabel} · ${photo[1]}`.slice(0, 200).trimEnd()
-            : "",
-          evidence: [],
-        };
+        return requirementForVisit(
+          {
+            ...item,
+            kind: photo ? "capture" : "review",
+            area: photo?.[1] || "",
+          },
+          visit,
+        );
       }),
     )
     .concat(delivery);
+}
+
+export function requirementForVisit(item, visit) {
+  return {
+    ...item,
+    id: `${visit.id}-${item.id}`,
+    visitPhase: visit.id,
+    area:
+      item.kind === "capture"
+        ? `${visit.label} · ${item.area || item.label}`.slice(0, 200).trimEnd()
+        : item.area,
+    evidence: [],
+  };
 }
 
 export function hasReviewedVisitPhoto(projectId, item, notes) {

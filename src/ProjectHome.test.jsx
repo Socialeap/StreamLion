@@ -23,6 +23,64 @@ const { default: ProjectHome } = await import("./ProjectHome.jsx");
 const { readWorkflow, WORKFLOW_AREA } = await import("./workflow.js");
 const { writeDraft } = await import("./drafts.js");
 
+test("brief-builder viewpoints get separate visit tasks and require their own photo evidence", async (t) => {
+  t.after(cleanup);
+  const project = {
+    ...applyProjectTemplate(
+      { title: "Retail photography" },
+      PROJECT_TEMPLATES[0],
+    ),
+    id: "brief-builder-photography",
+    deviceOnly: true,
+  };
+  let saved;
+  const ui = render(
+    <ProjectHome
+      project={project}
+      notes={[]}
+      scope="local"
+      onSave={async (plan) => {
+        saved = plan;
+      }}
+    />,
+  );
+  for (let attempt = 0; attempt < 2; attempt++) {
+    fireEvent.change(ui.getByLabelText("Brief wording"), {
+      target: { value: "Photograph rear wall" },
+    });
+    fireEvent.click(ui.getByRole("button", { name: "Organize this brief" }));
+    fireEvent.click(
+      ui.getByLabelText(
+        "I checked the selected tasks against the source, including exclusions.",
+      ),
+    );
+    fireEvent.click(
+      ui.getByRole("button", { name: "Add reviewed tasks to checklist" }),
+    );
+  }
+  fireEvent.change(ui.getByLabelText("Status: Photograph rear wall"), {
+    target: { value: "done" },
+  });
+  fireEvent.click(ui.getByRole("button", { name: "3. Before leaving" }));
+  assert.ok(
+    ui.getByText("Photo evidence needed for Baseline visit · rear wall"),
+  );
+  await act(async () =>
+    fireEvent.click(ui.getByRole("button", { name: "Save checklist" })),
+  );
+  const tasks = saved.requirements.filter(
+    ({ label }) => label === "Photograph rear wall",
+  );
+  assert.deepEqual(
+    tasks.map(({ visitPhase, area, state }) => [visitPhase, area, state]),
+    [
+      ["baseline", "Baseline visit · rear wall", "done"],
+      ["follow-up", "Follow-up visit · rear wall", "todo"],
+    ],
+  );
+  assert.notEqual(tasks[0].id, tasks[1].id);
+});
+
 test("an oversized photography brief keeps the original outputs and allows tasks for both visits", async (t) => {
   t.after(cleanup);
   const deliverables =

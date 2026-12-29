@@ -32,6 +32,7 @@ import {
   progressLabel,
   measurementEvidence,
   hasReviewedVisitPhoto,
+  requirementForVisit,
 } from "./workflow";
 import { measurementText } from "./measurements.js";
 import { projectTemplateFor } from "./project-templates.js";
@@ -644,9 +645,28 @@ function ProjectHomeContent({
             <BriefTaskBuilder
               project={project}
               plan={plan}
+              expandTask={(item) =>
+                projectTemplate && item.kind === "capture"
+                  ? projectTemplate.visits.map((visit) =>
+                      requirementForVisit(item, visit),
+                    )
+                  : [item]
+              }
               onChange={(briefDraft) => update({ ...plan, briefDraft })}
               onAdd={(requirements) => {
-                const next = { ...plan, requirements, briefDraft: undefined };
+                const needsBaselineReview =
+                  followUp &&
+                  requirements
+                    .slice(plan.requirements.length)
+                    .some((item) => item.visitPhase === "baseline");
+                const next = {
+                  ...plan,
+                  ...(needsBaselineReview
+                    ? { visitPhase: "baseline", visit: "in-progress" }
+                    : {}),
+                  requirements,
+                  briefDraft: undefined,
+                };
                 // Validate the entire saved payload before replacing the review.
                 validateWorkflow(next);
                 update(next);
