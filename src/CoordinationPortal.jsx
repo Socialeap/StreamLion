@@ -235,7 +235,6 @@ export default function CoordinationPortal({
       setPending([]);
       setArchives([]);
       setTemplates([]);
-      setSelectedTemplate(initialTemplate);
       setMail(null);
       setCapacity(null);
       setRefreshStatus(null);
@@ -338,11 +337,12 @@ export default function CoordinationPortal({
         setJobs(result.jobs);
         setTemplates(result.templates || []);
         setSelectedTemplate((value) =>
+          value === "" ||
           value === "preset:tm-spatial" ||
           PROJECT_TEMPLATES.some(({ id }) => value === "preset:" + id) ||
           (result.templates || []).some((t) => t.id === value)
             ? value
-            : initialTemplate,
+            : "",
         );
         setPending(result.pending);
         setArchives(result.archives || []);
@@ -355,7 +355,6 @@ export default function CoordinationPortal({
       refreshRef.current = null;
       setJobs([]);
       setTemplates([]);
-      setSelectedTemplate(initialTemplate);
       return { jobs: [] };
     }
   }
