@@ -111,6 +111,18 @@ function requestedPage() {
     ? page
     : "";
 }
+const pendingProjectKey = "streamlion-pending-project";
+function requestedProject() {
+  let id = new URLSearchParams(window.location.search).get("project");
+  if (id === null) {
+    try {
+      id = window.sessionStorage.getItem(pendingProjectKey);
+    } catch {
+      // The link still works in the current page when storage is unavailable.
+    }
+  }
+  return /^job-[\w-]{1,96}$/.test(id || "") ? id : "";
+}
 function calendarScheduleReady(project) {
   return (
     project.appointmentStatus === "confirmed" &&
@@ -130,6 +142,11 @@ function calendarAttemptKey(id, schedule) {
 
 export default function App() {
   const entryPage = useRef(requestedPage());
+  const entryProject = useRef(
+    !entryPage.current || entryPage.current === "Projects"
+      ? requestedProject()
+      : "",
+  );
   const newerVersion = useSyncExternalStore(subscribeUpdate, updateReady);
   const [local, setLocal] = useState(emptyWorkspace),
     current = useRef(null),
@@ -198,9 +215,17 @@ export default function App() {
       (page !== "Projects" || !!editing),
   );
   useEffect(() => {
+    if (entryProject.current) {
+      try {
+        window.sessionStorage.setItem(pendingProjectKey, entryProject.current);
+      } catch {
+        // The current page retains the destination in memory.
+      }
+    }
     if (requestedPage()) {
       const url = new URL(window.location.href);
       url.searchParams.delete("page");
+      url.searchParams.delete("project");
       window.history.replaceState(
         null,
         "",
@@ -229,6 +254,12 @@ export default function App() {
         setStatus(
           bookId ? "Selected workbook · reconnect Google" : "Device workspace",
         );
+        if (entryProject.current) {
+          setError(
+            "Connect Google to open the linked project in its workbook.",
+          );
+          setPage("Connections");
+        }
         return;
       }
       // Hide previous-account defaults until this account's setup is checked.
@@ -471,7 +502,27 @@ export default function App() {
       setSelected("");
       setEditing(null);
     }
-    if (restoring) {
+    if (entryProject.current && !navigation.current.editing) {
+      const linked = data.Projects.find(
+        (project) =>
+          project.recordId === entryProject.current &&
+          project.reviewState === "reviewed",
+      );
+      if (linked) {
+        setSelected(linked.recordId);
+        setPage("Project home");
+        entryProject.current = "";
+        try {
+          window.sessionStorage.removeItem(pendingProjectKey);
+        } catch {
+          // Storage is optional.
+        }
+      } else {
+        setError(
+          "The linked project isn't in this workbook. Choose its workbook in Connections.",
+        );
+      }
+    } else if (restoring) {
       try {
         const savedProject = localStorage.getItem(
           `streamlion-last-project:${id}`,
@@ -1500,6 +1551,14 @@ export default function App() {
               onAudio={addNote}
               onPhoto={addNote}
               initialArea={areaHint}
+              onBackToChecklist={
+                areaHint?.projectId === selected && active
+                  ? () => {
+                      setAreaHint(null);
+                      setPage("Project home");
+                    }
+                  : undefined
+              }
               onRevise={(id, text) => updateNote(id, text, false)}
               onReview={(id) => updateNote(id, null, true)}
               captureBusy={disabled}

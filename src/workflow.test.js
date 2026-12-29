@@ -1,10 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyProjectTemplate,
+  PROJECT_TEMPLATES,
+} from "./project-templates.js";
+import { validateFields } from "./project-schema.js";
+import { newFieldRecord } from "./field-records.js";
+import {
   WORKFLOW_AREA,
   readWorkflow,
   validateWorkflow,
   requirementsFromBrief,
+  hasReviewedVisitPhoto,
   beforeLeaving,
   paymentSummary,
   reusableFields,
@@ -28,6 +35,56 @@ const project = {
   contact1Phone: "123",
   driveFolderUrl: "https://drive.google.com/drive/folders/previous-visit",
 };
+
+test("truncated viewpoint areas match the area saved with reviewed photos", () => {
+  const prefix = "Baseline visit · ";
+  const deliverables = `Photograph ${"x".repeat(199 - prefix.length)} east entrance`;
+  const photography = applyProjectTemplate(
+    { id: "retail", title: "Retail photography", deliverables },
+    PROJECT_TEMPLATES[0],
+  );
+  const [task] = readWorkflow([], photography).requirements;
+  assert.equal(task.area.length, 199);
+  assert.equal(task.area, task.area.trim());
+  assert.equal(task.source.quote, deliverables);
+  const photo = newFieldRecord(
+    { jobId: photography.id, area: task.area, reviewed: true },
+    "",
+    new Blob(["fixture"], { type: "image/jpeg" }),
+    "photo",
+  );
+  assert.equal(
+    hasReviewedVisitPhoto(photography.id, { ...task, evidence: [photo.id] }, [
+      photo,
+    ]),
+    true,
+  );
+});
+
+test("valid photography briefs that exceed generation limits start with an editable checklist", () => {
+  const briefs = [
+    "Photograph the storefront\n" + "Long requested output ".repeat(30),
+    Array.from({ length: 61 }, (_, i) => `Photograph view ${i + 1}`).join("\n"),
+    Array.from(
+      { length: 60 },
+      (_, i) => `Photograph view ${i + 1} ${"x".repeat(170)}`,
+    ).join("\n"),
+  ];
+  for (const deliverables of briefs) {
+    const fields = validateFields(
+      applyProjectTemplate(
+        { title: "Retail photography", deliverables },
+        PROJECT_TEMPLATES[0],
+      ),
+    );
+    const plan = validateWorkflow(
+      readWorkflow([], { id: "retail", ...fields }),
+    );
+    assert.deepEqual(plan.requirements, []);
+    assert.equal(plan.visitPhase, "baseline");
+    assert.equal(fields.deliverables, deliverables.trim());
+  }
+});
 test("checklist retains requests, requires exception reasons, and warns when the brief changes", () => {
   const plan = readWorkflow([], project);
   plan.requirements = requirementsFromBrief(project);

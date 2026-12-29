@@ -38,7 +38,18 @@ import {
 } from "lucide-react";
 import QRCode from "qrcode";
 import { estimateMoney } from "./capture-estimate.js";
-import { activeIntakeQuestions, pinIntakeTemplate, TM_CAPTURE_PRESET } from "./intake-templates.js";
+import {
+  activeIntakeQuestions,
+  pinIntakeTemplate,
+  projectIntakeRecord,
+  TM_CAPTURE_PRESET,
+} from "./intake-templates.js";
+import {
+  PROJECT_TEMPLATES,
+  projectTemplateById,
+  projectTemplateFromIntake,
+  projectTemplateIntakeId,
+} from "./project-templates.js";
 import { openIntakePreview } from "./IntakePreview.jsx";
 import { startCoordinationRefresh } from "./coordination-refresh.js";
 import { subscribeUpdate, updateReady, applyUpdate } from "./updates.js";
@@ -139,16 +150,40 @@ export async function coordinationAPI(path, body, subject) {
   }
   return data;
 }
+const pendingTemplateKey = "streamlion-pending-client-template";
+
 export default function CoordinationPortal({
   client = false,
   api = coordinationAPI,
 }) {
+  const [startingProjectTemplate] = useState(() => {
+    if (client || typeof window === "undefined") return undefined;
+    const params = new URLSearchParams(window.location.search);
+    const explicit = params.get("projectTemplate");
+    try {
+      const pending = window.sessionStorage.getItem(pendingTemplateKey);
+      return projectTemplateById(explicit ?? (params.has("job") ? null : pending));
+    } catch {
+      return projectTemplateById(explicit);
+    }
+  });
+  useEffect(() => {
+    if (!startingProjectTemplate) return;
+    try {
+      window.sessionStorage.setItem(pendingTemplateKey, startingProjectTemplate.id);
+    } catch {
+      // The template remains available in the current page.
+    }
+  }, [startingProjectTemplate]);
+  const initialTemplate = startingProjectTemplate
+    ? "preset:" + startingProjectTemplate.id
+    : "";
   const [status, setStatus] = useState(null),
     [jobs, setJobs] = useState([]),
     [pending, setPending] = useState([]),
     [archives, setArchives] = useState([]);
   const [templates, setTemplates] = useState([]),
-    [selectedTemplate, setSelectedTemplate] = useState("");
+    [selectedTemplate, setSelectedTemplate] = useState(initialTemplate);
   const [selected, setSelected] = useState(() =>
       typeof window === "undefined"
         ? null
@@ -168,7 +203,7 @@ export default function CoordinationPortal({
     [verificationRequired, setVerificationRequired] = useState(false),
     [clientBudget, setClientBudget] = useState(null),
     [links, setLinks] = useState([]),
-    [shareLink, setShareLink] = useState(true),
+    [shareLink, setShareLink] = useState(!startingProjectTemplate),
     [createdInvitation, setCreatedInvitation] = useState(null),
     [prepareBrief, setPrepareBrief] = useState(false),
     [prospect, setProspect] = useState(null),
@@ -200,7 +235,6 @@ export default function CoordinationPortal({
       setPending([]);
       setArchives([]);
       setTemplates([]);
-      setSelectedTemplate("");
       setMail(null);
       setCapacity(null);
       setRefreshStatus(null);
@@ -303,7 +337,9 @@ export default function CoordinationPortal({
         setJobs(result.jobs);
         setTemplates(result.templates || []);
         setSelectedTemplate((value) =>
+          value === "" ||
           value === "preset:tm-spatial" ||
+          PROJECT_TEMPLATES.some(({ id }) => value === "preset:" + id) ||
           (result.templates || []).some((t) => t.id === value)
             ? value
             : "",
@@ -319,7 +355,6 @@ export default function CoordinationPortal({
       refreshRef.current = null;
       setJobs([]);
       setTemplates([]);
-      setSelectedTemplate("");
       return { jobs: [] };
     }
   }
@@ -517,10 +552,13 @@ export default function CoordinationPortal({
     setEmail(selectedJob.fields.requesterEmail || "");
     setContactName(selectedJob.fields.requesterName || "");
     setCompanyName(selectedJob.fields.companyName || "");
+    const workflow = projectTemplateFromIntake(selectedJob.intake);
     setSelectedTemplate(
-      selectedJob.intake?.id === "intake-tm-spatial"
-        ? "preset:tm-spatial"
-        : selectedJob.intake?.id || "",
+      workflow
+        ? "preset:" + workflow.id
+        : selectedJob.intake?.id === "intake-tm-spatial"
+          ? "preset:tm-spatial"
+          : selectedJob.intake?.id || "",
     );
   }, [
     selectedJob?.id,
@@ -1054,8 +1092,8 @@ export default function CoordinationPortal({
                             clientBudget ?? budgetChoice.allowBudget,
                         }
                       : {}),
-                    ...(selectedTemplate === "preset:tm-spatial"
-                      ? { preset: "tm-spatial" }
+                    ...(selectedTemplate.startsWith("preset:")
+                      ? { preset: selectedTemplate.slice("preset:".length) }
                       : selectedTemplate
                         ? {
                             template: {
@@ -1067,6 +1105,16 @@ export default function CoordinationPortal({
                           }
                         : {}),
                   });
+                  if (startingProjectTemplate && (result?.form || result?.jobId)) {
+                    try {
+                      window.sessionStorage.removeItem(pendingTemplateKey);
+                    } catch {
+                      // Storage is optional.
+                    }
+                    const url = new URL(window.location.href);
+                    url.searchParams.delete("projectTemplate");
+                    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+                  }
                   if (result?.form) {
                     setCreatedInvitation(result);
                     selectRequest(null);
@@ -1131,8 +1179,14 @@ export default function CoordinationPortal({
                       <option value="preset:tm-spatial">
                         Optional TM service questions
                       </option>
+                      {PROJECT_TEMPLATES.map((template) => (
+                        <option key={template.id} value={"preset:" + template.id}>
+                          {template.intake.name}
+                        </option>
+                      ))}
                       {createdInvitation &&
                         selectedJob?.intake &&
+                        !projectTemplateFromIntake(selectedJob.intake) &&
                         selectedJob.intake.id !== "intake-tm-spatial" && (
                           <option value={selectedJob.intake.id}>
                             {selectedJob.intake.name} · version{" "}
@@ -1163,12 +1217,25 @@ export default function CoordinationPortal({
                       const options = [
                         ["", "Standard work order", null],
                         ["preset:tm-spatial", "Optional TM service questions", pinned?.id === preset.id ? pinned : preset],
+                        ...PROJECT_TEMPLATES.map((template) => [
+                          "preset:" + template.id,
+                          template.intake.name,
+                          pinned?.id === projectTemplateIntakeId(template)
+                            ? pinned
+                            : pinIntakeTemplate(
+                                projectIntakeRecord(template, "preview", 0),
+                              ),
+                        ]),
                         ...templates.filter((template) => template.id !== pinned?.id).map((template) => {
                           const intake = pinIntakeTemplate(template);
                           return [intake.id, intake.name + " · version " + intake.version, intake];
                         }),
                       ];
-                      if (pinned && pinned.id !== preset.id) {
+                      if (
+                        pinned &&
+                        pinned.id !== preset.id &&
+                        !projectTemplateFromIntake(pinned)
+                      ) {
                         options.push([pinned.id, pinned.name + " · version " + pinned.version + " (this request)", pinned]);
                       }
                       const forms = options.map(([id, label, intake]) => ({
@@ -2282,6 +2349,14 @@ function JobPanel({
         activity={activity}
         client={client}
       />
+      {!client &&
+        job.accepted &&
+        !closed &&
+        projectTemplateFromIntake(job.intake) && (
+          <a className="coord-secondary" href={`/?page=Projects&project=${encodeURIComponent(job.id)}`}>
+            Open provider checklist
+          </a>
+        )}
       <SubmittedPricing request={job.pricingRequest} />
       {job.estimate && (
         <p className="coord-estimate">
@@ -2859,7 +2934,9 @@ function JobPanel({
                 encodeURIComponent(job.completion.attachmentId)
               }
             >
-              Download Completion Brief
+              Download{" "}
+              {projectTemplateFromIntake(job.intake)?.handoverTitle ||
+                "Completion Brief"}
             </a>{" "}
             · Delivered report; original attachments are available in Files.
           </p>

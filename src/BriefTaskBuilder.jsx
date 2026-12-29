@@ -15,6 +15,7 @@ export default function BriefTaskBuilder({
   plan,
   onChange,
   onAdd,
+  expandTask,
   onBusy,
 }) {
   const draft = plan.briefDraft || empty;
@@ -228,7 +229,7 @@ export default function BriefTaskBuilder({
             disabled={!draft.reviewed}
             onClick={() => {
               try {
-                onAdd(appendReviewedTasks(plan.requirements, draft));
+                onAdd(appendReviewedTasks(plan.requirements, draft, expandTask));
                 setError("");
               } catch (e) {
                 setError(e.message);

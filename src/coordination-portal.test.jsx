@@ -510,6 +510,108 @@ test("a provider creates an invitation with the selected saved service version",
   assert.deepEqual(calls[0].template, { id: record.id, version: 1 });
   assert.equal(calls[0].config, undefined);
 });
+test("New Project retains the private request template through Google sign-in", async (t) => {
+  t.after(cleanup);
+  t.after(() => window.sessionStorage.clear());
+  window.history.replaceState(
+    null,
+    "",
+    "/api/client-requests?projectTemplate=construction-progress-photography-v1",
+  );
+  const signedOut = render(
+    <Portal
+      api={async () => {
+        throw accessError(401, "Sign in with Google.");
+      }}
+    />,
+  );
+  await signedOut.findByRole("link", { name: "Sign in with Google" });
+  signedOut.unmount();
+  window.history.replaceState(null, "", "/api/client-requests");
+  const base = providerAPI(fixture());
+  const calls = [];
+  const ui = render(
+    <Portal
+      api={async (path, body) => {
+        if (path === "provider/jobs")
+          return { jobs: [], pending: [], archives: [] };
+        if (path === "provider/create") {
+          calls.push(body);
+          return {
+            jobId: "job-pilot",
+            url: "https://app.example/api/client-portal?job=job-pilot",
+          };
+        }
+        return base(path);
+      }}
+    />,
+  );
+  await ui.findByRole("heading", { name: "Invite a client" });
+  assert.equal(
+    ui.getByLabelText("Service & intake").value,
+    "preset:construction-progress-photography-v1",
+  );
+  assert.equal(calls.length, 0);
+  fireEvent.change(ui.getByLabelText("Client email"), {
+    target: { value: "practice@example.com" },
+  });
+  fireEvent.click(ui.getByRole("button", { name: "Create request & invite" }));
+  await ui.findByText(/Invitation queued/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].preset, "construction-progress-photography-v1");
+  assert.notEqual(calls[0].publicForm, true);
+  assert.equal(calls[0].email, "practice@example.com");
+  assert.equal(
+    window.sessionStorage.getItem("streamlion-pending-client-template"),
+    null,
+  );
+});
+test("a full portal refresh preserves an explicit Standard work order selection", async (t) => {
+  t.after(cleanup);
+  t.after(() => window.sessionStorage.clear());
+  t.mock.getter(document, "visibilityState", () => "visible");
+  window.history.replaceState(
+    null,
+    "",
+    "/api/client-requests?projectTemplate=construction-progress-photography-v1",
+  );
+  const base = providerAPI(fixture());
+  let jobReads = 0;
+  let request;
+  const ui = render(
+    <Portal
+      api={async (path, body) => {
+        if (path === "provider/jobs") {
+          jobReads++;
+          return { jobs: [], pending: [], archives: [] };
+        }
+        if (path === "provider/create") {
+          request = body;
+          return {
+            jobId: "job-standard",
+            url: "https://app.example/api/client-portal?job=job-standard",
+          };
+        }
+        return base(path);
+      }}
+    />,
+  );
+  await ui.findByRole("heading", { name: "Invite a client" });
+  const service = ui.getByLabelText("Service & intake");
+  assert.equal(service.value, "preset:construction-progress-photography-v1");
+  fireEvent.change(service, { target: { value: "" } });
+  const beforeFocus = jobReads;
+  await act(async () => window.dispatchEvent(new window.Event("focus")));
+  assert.equal(jobReads, beforeFocus + 1);
+  assert.equal(service.value, "");
+  fireEvent.change(ui.getByLabelText("Client email"), {
+    target: { value: "practice@example.com" },
+  });
+  fireEvent.click(ui.getByRole("button", { name: "Create request & invite" }));
+  await ui.findByText(/Invitation queued/);
+  assert.equal(request.preset, undefined);
+  assert.equal(request.template, undefined);
+});
 test("conditional service questions respond to unsaved answers without deleting hidden wording", async (t) => {
   t.after(cleanup);
   const record = reviseIntakeTemplate(

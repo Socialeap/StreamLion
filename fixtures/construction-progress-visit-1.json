@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "kind": "streamlion.project",
+  "fields": {
+    "title": "Practice NYC retail build-out · Visit 1 baseline",
+    "city": "New York",
+    "region": "NY",
+    "country": "US",
+    "timeZone": "America/New_York",
+    "scope": "Practice job for one retail storefront. Capture the baseline at the four listed viewpoints. For each view, record its label, position and direction so it can be matched at the next visit.",
+    "exclusions": "Exclude restricted areas, identifiable people and sensitive information. Mark any missed view as blocked with a reason.",
+    "deliverables": "Photograph V01 storefront exterior\nPhotograph V02 sales floor from the entry\nPhotograph V03 sales floor from the rear corner\nPhotograph V04 agreed build-out detail",
+    "notes": "Prepare a dated baseline photo set and record viewpoint instructions in Site lessons. For the practice job, use sample photos. Before using this draft on a real site, verify the street address, suite or entrance, access arrangements, on-site contact and visit window.",
+    "sourceNotes": "Synthetic two-visit pilot for Construction Progress Photography. Visit 1 of 2."
+  }
+}

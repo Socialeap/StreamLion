@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "kind": "streamlion.project",
+  "fields": {
+    "title": "Practice NYC retail build-out · Visit 2 follow-up",
+    "city": "New York",
+    "region": "NY",
+    "country": "US",
+    "timeZone": "America/New_York",
+    "scope": "Return to the same practice storefront and repeat the four baseline views using their recorded labels, positions and directions. Record any blocked view and any extra detail that explains a visible change.",
+    "exclusions": "Exclude restricted areas, identifiable people and sensitive information. Mark any missed view as blocked with a reason.",
+    "deliverables": "Photograph V01 storefront exterior\nPhotograph V02 sales floor from the entry\nPhotograph V03 sales floor from the rear corner\nPhotograph V04 agreed build-out detail",
+    "notes": "Put the dated follow-up photos alongside the baseline in viewpoint order. Summarize what visibly changed, which views were blocked or unmatched, and why. For a real job, reconfirm the site access and follow-up window before departure.",
+    "sourceNotes": "Synthetic two-visit pilot for Construction Progress Photography. Visit 2 of 2."
+  }
+}

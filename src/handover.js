@@ -1,10 +1,12 @@
 import {
   WORKFLOW_AREA,
   beforeLeaving,
+  hasReviewedVisitPhoto,
   measurementEvidence,
   paymentSummary,
 } from "./workflow.js";
 import { measurementText, measurementNeedsReview } from "./measurements.js";
+import { projectTemplateFor } from "./project-templates.js";
 
 export function safeReportUrl(value) {
   try {
@@ -47,9 +49,11 @@ export function handoverModel(project, plan, notes, options = {}) {
       options.includeUnreviewed ||
       (note.reviewed && !measurementNeedsReview(note)),
   );
+  const template = projectTemplateFor(project);
   return {
     project,
     plan,
+    template,
     generatedAt: options.generatedAt || new Date().toISOString(),
     origin: options.origin || "Working copy",
     asOf: options.asOf || "",
@@ -77,12 +81,19 @@ export function handoverModel(project, plan, notes, options = {}) {
     omitted: records.length - visible.length,
     requirements: plan.requirements.map((item) => ({
       ...item,
+      visitLabel: template?.visits.find(({ id }) => id === item.visitPhase)
+        ?.label,
       displayState:
-        item.kind === "measurement" &&
+        item.visitPhase &&
+        item.kind === "capture" &&
         item.state === "done" &&
-        measurementEvidence(item, notes, project.id).issue
-          ? "Reading needs review"
-          : status[item.state],
+        !hasReviewedVisitPhoto(project.id, item, notes)
+          ? "Photo evidence needed"
+          : item.kind === "measurement" &&
+              item.state === "done" &&
+              measurementEvidence(item, notes, project.id).issue
+            ? "Reading needs review"
+            : status[item.state],
       linked: visible.filter(
         (note) =>
           item.evidence.includes(note.id) ||
@@ -108,7 +119,15 @@ function link(value, label) {
 }
 
 export function handoverMarkup(model, images = {}) {
-  const { project: p, plan, requirements, records, warnings, omitted } = model;
+  const {
+    project: p,
+    plan,
+    template,
+    requirements,
+    records,
+    warnings,
+    omitted,
+  } = model;
   const address = [p.address, p.address2, p.city, p.region, p.postal, p.country]
     .filter(Boolean)
     .join(", ");
@@ -120,14 +139,14 @@ export function handoverMarkup(model, images = {}) {
     .map(escape)
     .join(" · ");
   return `<article class="handover-report">
-    <header class="report-brand"><span aria-hidden="true">🦁</span><div><strong>${text(p.providerName, "StreamLion")}</strong>${contact ? `<span class="report-contact">${contact}</span>` : ""}<small>Spatial capture · Completion Brief</small></div></header>
+    <header class="report-brand"><span aria-hidden="true">🦁</span><div><strong>${text(p.providerName, "StreamLion")}</strong>${contact ? `<span class="report-contact">${contact}</span>` : ""}<small>${escape(template?.handoverTitle || "Spatial capture · Completion Brief")}</small></div></header>
     <div class="report-title"><p class="report-eyebrow">PROVIDER'S FIELD RECORD</p><h1>${text(p.title, "Untitled project")}</h1><p>${text(p.reference, "No customer reference")}${p.companyName ? ` · ${escape(p.companyName)}` : ""}</p></div>
-    <dl class="report-facts"><div><dt>Site</dt><dd>${text(address)}</dd></div><div><dt>Visit</dt><dd>${text(p.startLocal?.replace("T", " at "))}${p.timeZone ? ` · ${escape(p.timeZone)}` : ""}</dd></div><div><dt>Record source</dt><dd>${text(model.origin)}${model.asOf ? ` · checked ${escape(date(model.asOf))}` : ""}</dd></div><div><dt>Report prepared</dt><dd>${escape(date(model.generatedAt))}</dd></div></dl>
+    <dl class="report-facts"><div><dt>Site</dt><dd>${text(template && !p.address ? "" : address, template ? "Street address not recorded" : "Not recorded")}</dd></div><div><dt>${template ? "Baseline appointment" : "Visit"}</dt><dd>${text(p.startLocal?.replace("T", " at "))}${p.timeZone ? ` · ${escape(p.timeZone)}` : ""}</dd></div>${template && p.proposedTimes ? `<div><dt>Requested visit windows</dt><dd class="report-wording">${escape(p.proposedTimes)}</dd></div>` : ""}<div><dt>Record source</dt><dd>${text(model.origin)}${model.asOf ? ` · checked ${escape(date(model.asOf))}` : ""}</dd></div><div><dt>Report prepared</dt><dd>${escape(date(model.generatedAt))}</dd></div></dl>
     ${warnings.length || omitted ? `<section class="report-attention"><h2>Outstanding work / review</h2><ul>${warnings.map((item) => `<li><strong>${escape(item.label)}</strong> — ${escape(item.detail)}</li>`).join("")}${omitted ? `<li>${omitted} unchecked field record${omitted === 1 ? " is" : "s are"} omitted from the details below. Review in Field notes before sending.</li>` : ""}</ul></section>` : ""}
     <section><h2>Requested work</h2><p class="report-wording">${text(p.scope)}</p>${p.exclusions ? `<h3>Excluded work</h3><p class="report-wording">${escape(p.exclusions)}</p>` : ""}<h3>Requested outputs</h3><p class="report-wording">${text(p.deliverables)}</p></section>
-    <section><h2>Requirement record</h2>${requirements.length ? `<table><thead><tr><th>Task / source</th><th>Provider's record</th></tr></thead><tbody>${requirements.map((item) => `<tr><td><strong>${escape(item.label)}</strong>${item.area ? `<p>${escape(item.area)}</p>` : ""}${item.source ? `<blockquote><small>${escape(item.source.name)}${item.source.page ? ` · page ${item.source.page}` : ""}</small>${escape(item.source.quote)}</blockquote>` : ""}</td><td><strong>${escape(item.displayState)}</strong>${item.reason ? `<p class="report-wording">${escape(item.reason)}</p>` : ""}${item.linked.length ? `<small>Evidence: ${item.linked.map((note) => `${escape(note.area)} (${escape(note.id.slice(0, 8))})${!note.reviewed ? " · needs review" : ""}${note.pendingBookId ? " · waiting for Google" : ""}`).join("; ")}</small>` : ""}</td></tr>`).join("")}</tbody></table>` : "<p>No work checklist has been recorded.</p>"}</section>
-    ${plan.siteLessons ? `<section><h2>Exceptions and follow-up</h2><p class="report-wording">${escape(plan.siteLessons)}</p></section>` : ""}
-    <section><h2>Field evidence and room readings</h2>${
+    ${template ? `<section><h2>Visit comparison</h2><h3>Baseline viewpoint notes</h3><p class="report-wording">${text(plan.baselineNotes)}</p><h3>Visible changes and exceptions</h3><p class="report-wording">${text(plan.siteLessons)}</p></section>` : plan.siteLessons ? `<section><h2>Exceptions and follow-up</h2><p class="report-wording">${escape(plan.siteLessons)}</p></section>` : ""}
+    <section><h2>${template ? "Viewpoint and delivery record" : "Requirement record"}</h2>${requirements.length ? `<table><thead><tr><th>Task / source</th><th>Provider's record</th></tr></thead><tbody>${requirements.map((item) => `<tr><td>${item.visitLabel ? `<small class="report-eyebrow">${escape(item.visitLabel)}</small><br>` : ""}<strong>${escape(item.label)}</strong>${item.area ? `<p>${escape(item.area)}</p>` : ""}${item.source ? `<blockquote><small>${escape(item.source.name)}${item.source.page ? ` · page ${item.source.page}` : ""}</small>${escape(item.source.quote)}</blockquote>` : ""}</td><td><strong>${escape(item.displayState)}</strong>${item.reason ? `<p class="report-wording">${escape(item.reason)}</p>` : ""}${item.linked.length ? `<small>Evidence: ${item.linked.map((note) => `${escape(note.area)} (${escape(note.id.slice(0, 8))})${!note.reviewed ? " · needs review" : ""}${note.pendingBookId ? " · waiting for Google" : ""}`).join("; ")}</small>` : ""}</td></tr>`).join("")}</tbody></table>` : "<p>No work checklist has been recorded.</p>"}</section>
+    <section><h2>${template ? "Field photos and notes" : "Field evidence and room readings"}</h2>${
       records.length
         ? records
             .map((note) => {
@@ -171,5 +190,5 @@ export const reportStyles = `
 @media print{@page{size:auto;margin:16mm}.handover-report{padding:0;font-size:10pt;max-width:none}.report-facts{grid-template-columns:1fr 1fr}.handover-report h1{font-size:23pt}.handover-report h2{break-after:avoid}.handover-report tr,.report-evidence img,.report-brand{break-inside:avoid}.report-evidence{break-inside:auto}.handover-report a{color:inherit}}
 `;
 export function handoverDocument(model, images) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><title>${escape(model.project.title)} · Completion Brief</title><style>${reportStyles}</style></head><body>${handoverMarkup(model, images)}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><title>${escape(model.project.title)} · ${escape(model.template?.handoverTitle || "Completion Brief")}</title><style>${reportStyles}</style></head><body>${handoverMarkup(model, images)}</body></html>`;
 }

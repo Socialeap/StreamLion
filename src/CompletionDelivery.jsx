@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { projectTemplateFromIntake } from "./project-templates.js";
 
 export default function CompletionDelivery({
   job,
@@ -7,6 +8,8 @@ export default function CompletionDelivery({
   prepareCompletion,
 }) {
   const correction = Boolean(job.completion);
+  const reportName =
+    projectTemplateFromIntake(job.intake)?.handoverTitle || "Completion Brief";
   const generation = useRef(0);
   const [brief, setBrief] = useState(null);
   const [reviewed, setReviewed] = useState(false);
@@ -43,24 +46,21 @@ export default function CompletionDelivery({
     }
   }
   return (
-    <section
-      className="coord-completion"
-      aria-label="Completion Brief delivery"
-    >
-      <h3>Completion Brief</h3>
+    <section className="coord-completion" aria-label={`${reportName} delivery`}>
+      <h3>{reportName}</h3>
       <p>
         Prepare the report from saved project records. Check its scope,
         measurements, exceptions and references before making it available to
         your client.
       </p>
       <button disabled={busy || loading} onClick={prepare}>
-        {loading ? "Preparing…" : "Prepare Completion Brief"}
+        {loading ? "Preparing…" : `Prepare ${reportName}`}
       </button>
       {error && <p role="alert">{error}</p>}
       {brief && (
         <>
           <iframe
-            title="Completion Brief preview"
+            title={`${reportName} preview`}
             sandbox=""
             srcDoc={brief.document}
             style={{
@@ -81,10 +81,10 @@ export default function CompletionDelivery({
               onChange={(e) => setReviewed(e.target.checked)}
             />
             {correction ? (
-              "I reviewed this corrected Completion Brief. Delivering it adds no project fee for this job."
+              `I reviewed this corrected ${reportName}. Delivering it adds no project fee for this job.`
             ) : (
               <>
-                I reviewed this Completion Brief and authorize{" "}
+                I reviewed this {reportName} and authorize{" "}
                 {job.chargeAuthorizedMicros / 12500} credits when it is
                 delivered to the client portal. Retrying or reopening this job
                 adds no second project fee.
@@ -103,10 +103,10 @@ export default function CompletionDelivery({
             }
           >
             {correction ? (
-              "Deliver corrected Completion Brief · no additional credits"
+              `Deliver corrected ${reportName} · no additional credits`
             ) : (
               <>
-                Deliver Completion Brief · {job.chargeAuthorizedMicros / 12500}{" "}
+                Deliver {reportName} · {job.chargeAuthorizedMicros / 12500}{" "}
                 credits
               </>
             )}

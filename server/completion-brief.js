@@ -1,6 +1,15 @@
 import { handoverModel, handoverDocument } from "../src/handover.js";
-import { readWorkflow, WORKFLOW_AREA } from "../src/workflow.js";
+import {
+  hasReviewedVisitPhoto,
+  readWorkflow,
+  scopeSignature,
+  WORKFLOW_AREA,
+} from "../src/workflow.js";
 import { clientView, CoordinationError } from "../src/client-workflow.js";
+import {
+  projectTemplateFromIntake,
+  templateSourceNotes,
+} from "../src/project-templates.js";
 import { sha256Hex } from "./coordination-archive.js";
 
 // Use the verified Google heads, never a browser-supplied report or private
@@ -15,7 +24,13 @@ export async function completionBrief(job, snapshot, brand, origin = "") {
       409,
     );
   const fields = clientView(job).accepted;
-  const project = { ...fields, id: job.id, providerName: brand };
+  const template = projectTemplateFromIntake(job.intake);
+  const project = {
+    ...fields,
+    id: job.id,
+    providerName: brand,
+    ...(template ? { sourceNotes: templateSourceNotes(template) } : {}),
+  };
   const heads = snapshot.notes.heads.filter((n) => n.projectId === job.id);
   if (
     heads.some((n) => n.area === WORKFLOW_AREA && n.reviewState !== "reviewed")
@@ -35,6 +50,27 @@ export async function completionBrief(job, snapshot, brand, origin = "") {
     createdAt: n.updatedAt,
   }));
   const plan = readWorkflow(notes, project);
+  if (
+    template &&
+    (plan.visitPhase !== template.visits.at(-1).id ||
+      plan.visit !== "captured" ||
+      !plan.baselineNotes?.trim() ||
+      !plan.siteLessons?.trim() ||
+      plan.scopeSignature !== scopeSignature(project) ||
+      plan.requirements.some(
+        (item) =>
+          item.kind !== "delivery" &&
+          (item.state === "todo" ||
+            (item.visitPhase &&
+              item.kind === "capture" &&
+              item.state === "done" &&
+              !hasReviewedVisitPhoto(project.id, item, notes))),
+      ))
+  )
+    throw new CoordinationError(
+      "Review the current brief, account for both visits, and save their photos and notes before preparing the client handover.",
+      409,
+    );
   const generatedAt = new Date(
     Math.max(job.updatedAt, ...heads.map((n) => Date.parse(n.updatedAt))),
   ).toISOString();

@@ -144,6 +144,7 @@ export default function Notes({
   draftScope = "local",
   allowAudio = true,
   onPhoto,
+  onBackToChecklist,
   initialArea = null,
 }) {
   const draftKey = `${draftScope}:note:${selected}`;
@@ -218,6 +219,11 @@ export default function Notes({
         <div>
           <h1>Field notes</h1>
         </div>
+        {onBackToChecklist && (
+          <button onClick={onBackToChecklist} disabled={busy || captureBusy}>
+            Back to project checklist
+          </button>
+        )}
       </header>
       {!workspace.jobs.length ? (
         <section className="empty">

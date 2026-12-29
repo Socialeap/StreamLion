@@ -2,6 +2,10 @@ import React from "react";
 import { JSDOM } from "jsdom";
 import test from "node:test";
 import assert from "node:assert/strict";
+import {
+  applyProjectTemplate,
+  PROJECT_TEMPLATES,
+} from "./project-templates.js";
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost",
 });
@@ -18,6 +22,128 @@ const { render, fireEvent, act, cleanup } =
 const { default: ProjectHome } = await import("./ProjectHome.jsx");
 const { readWorkflow, WORKFLOW_AREA } = await import("./workflow.js");
 const { writeDraft } = await import("./drafts.js");
+
+test("brief-builder viewpoints get separate visit tasks and require their own photo evidence", async (t) => {
+  t.after(cleanup);
+  const project = {
+    ...applyProjectTemplate(
+      { title: "Retail photography" },
+      PROJECT_TEMPLATES[0],
+    ),
+    id: "brief-builder-photography",
+    deviceOnly: true,
+  };
+  let saved;
+  const ui = render(
+    <ProjectHome
+      project={project}
+      notes={[]}
+      scope="local"
+      onSave={async (plan) => {
+        saved = plan;
+      }}
+    />,
+  );
+  for (let attempt = 0; attempt < 2; attempt++) {
+    fireEvent.change(ui.getByLabelText("Brief wording"), {
+      target: { value: "Photograph rear wall" },
+    });
+    fireEvent.click(ui.getByRole("button", { name: "Organize this brief" }));
+    fireEvent.click(
+      ui.getByLabelText(
+        "I checked the selected tasks against the source, including exclusions.",
+      ),
+    );
+    fireEvent.click(
+      ui.getByRole("button", { name: "Add reviewed tasks to checklist" }),
+    );
+  }
+  fireEvent.change(ui.getByLabelText("Status: Photograph rear wall"), {
+    target: { value: "done" },
+  });
+  fireEvent.click(ui.getByRole("button", { name: "3. Before leaving" }));
+  assert.ok(
+    ui.getByText("Photo evidence needed for Baseline visit · rear wall"),
+  );
+  await act(async () =>
+    fireEvent.click(ui.getByRole("button", { name: "Save checklist" })),
+  );
+  const tasks = saved.requirements.filter(
+    ({ label }) => label === "Photograph rear wall",
+  );
+  assert.deepEqual(
+    tasks.map(({ visitPhase, area, state }) => [visitPhase, area, state]),
+    [
+      ["baseline", "Baseline visit · rear wall", "done"],
+      ["follow-up", "Follow-up visit · rear wall", "todo"],
+    ],
+  );
+  assert.notEqual(tasks[0].id, tasks[1].id);
+});
+
+test("an oversized photography brief keeps the original outputs and allows tasks for both visits", async (t) => {
+  t.after(cleanup);
+  const deliverables =
+    "Photograph the complete storefront. " +
+    "Include all agreed details. ".repeat(22).trim();
+  const project = {
+    ...applyProjectTemplate(
+      { title: "Retail photography", deliverables },
+      PROJECT_TEMPLATES[0],
+    ),
+    id: "oversized-photography",
+    deviceOnly: true,
+  };
+  let saved;
+  const ui = render(
+    <ProjectHome
+      project={project}
+      notes={[]}
+      scope="local"
+      onSave={async (plan) => {
+        saved = plan;
+      }}
+    />,
+  );
+  assert.ok(ui.getByText(/add concise requirements for this visit/));
+  assert.equal(ui.getByText(deliverables).textContent, deliverables);
+  function accountForVisit(task, notesLabel, finish) {
+    fireEvent.click(ui.getByRole("button", { name: /Start site visit/ }));
+    fireEvent.change(ui.getByLabelText("Add a requirement"), {
+      target: { value: task },
+    });
+    fireEvent.click(ui.getByRole("button", { name: "Add", exact: true }));
+    fireEvent.change(ui.getByLabelText(`Status: ${task}`), {
+      target: { value: "done" },
+    });
+    fireEvent.click(ui.getByRole("button", { name: "3. Before leaving" }));
+    fireEvent.change(ui.getByLabelText(notesLabel), {
+      target: { value: "Storefront visit reviewed." },
+    });
+    const button = ui.getByRole("button", { name: finish });
+    assert.equal(button.disabled, false);
+    fireEvent.click(button);
+  }
+  accountForVisit(
+    "Record baseline storefront",
+    "Baseline viewpoint notes and exceptions",
+    "Finish baseline and prepare follow-up",
+  );
+  accountForVisit(
+    "Record follow-up storefront",
+    "Visible changes and exceptions",
+    "Finish follow-up and prepare handover",
+  );
+  await act(async () =>
+    fireEvent.click(ui.getByRole("button", { name: "Save checklist" })),
+  );
+  assert.equal(saved.visit, "captured");
+  assert.deepEqual(
+    saved.requirements.map(({ visitPhase }) => visitPhase),
+    ["baseline", "follow-up"],
+  );
+  assert.equal(project.deliverables, deliverables);
+});
 
 test("project home saves a reasoned exception, retains unfinished checklist on navigation, and separates delivery", async () => {
   const project = {

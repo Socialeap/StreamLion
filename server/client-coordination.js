@@ -50,8 +50,10 @@ import { beginRead, finishRead } from "./coordination-runtime.js";
 import {
   selectedIntakeTemplate,
   reviseIntakeTemplate,
+  projectIntakeRecord,
   TM_CAPTURE_PRESET,
 } from "../src/intake-templates.js";
+import { projectTemplateById } from "../src/project-templates.js";
 import {
   prospectSchema,
   createProspectLink,
@@ -1016,7 +1018,8 @@ export async function handleCoordination({ request, env, params = {} }) {
         email = String(body.email || "")
           .trim()
           .toLowerCase();
-      if (body.preset && body.preset !== "tm-spatial")
+      const projectTemplate = projectTemplateById(body.preset);
+      if (body.preset && body.preset !== "tm-spatial" && !projectTemplate)
         throw new CoordinationError("Select a supported service preset.");
       const job = newClientJob({
         id,
@@ -1039,13 +1042,19 @@ export async function handleCoordination({ request, env, params = {} }) {
                 },
                 now,
               )
-            : body.template
-              ? selectedIntakeTemplate(
-                  await engine.google.snapshot(),
-                  body.template,
+            : projectTemplate
+              ? projectIntakeRecord(
+                  projectTemplate,
                   connection.google_subject,
+                  now,
                 )
-              : null,
+              : body.template
+                ? selectedIntakeTemplate(
+                    await engine.google.snapshot(),
+                    body.template,
+                    connection.google_subject,
+                  )
+                : null,
       });
       if (body.publicForm === true) {
         if (email)

@@ -30,6 +30,13 @@ import { fillEmptyBriefFields, readPendingBrief } from "./brief-import.js";
 import { CURRENCIES } from "./setup-assistant.js";
 import LocationTimezone from "./LocationTimezone.jsx";
 import {
+  applyProjectTemplate,
+  PROJECT_TEMPLATES,
+  projectSourceText,
+  projectTemplateFor,
+  templateSourceNotes,
+} from "./project-templates.js";
+import {
   TIME_ZONES,
   validTimeZone,
   timeZoneLabel,
@@ -96,6 +103,7 @@ export default function ProjectEditor({
   const [fields, setFields] = useState(
     () => cached?.fields || (project ? initial : { ...initial, ...defaults }),
   );
+  const projectTemplate = projectTemplateFor(fields);
   const firstStep =
     savedStep ??
     (project || Object.values(cached?.fields || {}).some(Boolean) ? 1 : 0);
@@ -124,7 +132,10 @@ export default function ProjectEditor({
   const [importStatus, setImportStatus] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const progressRef = useRef(null);
-  const current = STEPS[step];
+  const current =
+    projectTemplate && step === 5
+      ? { ...STEPS[step], title: "What should both visits cover?" }
+      : STEPS[step];
 
   useEffect(() => {
     setExportText("");
@@ -288,7 +299,7 @@ export default function ProjectEditor({
     >
       <header className="page-head">
         <div>
-          <h1 title="Create a project from a brief or enter the details yourself.">
+          <h1 title="Choose a template, use an existing brief, or enter the project details.">
             {project ? "Edit project" : "Create project"}
           </h1>
           <p>One step at a time. You can leave unknown details blank.</p>
@@ -429,6 +440,28 @@ export default function ProjectEditor({
 
           {step === 0 ? (
             <div className="wizard-start">
+              {!project && !projectTemplate && (
+                <section
+                  className="project-template-picker"
+                  aria-label="Project templates"
+                >
+                  <h2>Start with a project template</h2>
+                  {PROJECT_TEMPLATES.map((template) => (
+                    <button
+                      type="button"
+                      key={template.id}
+                      disabled={busy}
+                      onClick={() => {
+                        update(applyProjectTemplate(fields, template));
+                        goTo(1);
+                      }}
+                    >
+                      <strong>{template.intake.name}</strong>
+                      <span>{template.pickerSummary}</span>
+                    </button>
+                  ))}
+                </section>
+              )}
               <p className="wizard-intro">
                 Start from a brief or enter only what you know. You can save as
                 soon as the project has a name.
@@ -603,6 +636,38 @@ export default function ProjectEditor({
           ) : (
             <fieldset className="wizard-fields" disabled={busy}>
               <legend className="sr-only">{current.group}</legend>
+              {projectTemplate && current.group === "Project" && (
+                <section
+                  className="project-template-brief"
+                  aria-label="Client brief"
+                >
+                  <h3>{projectTemplate.intake.name}</h3>
+                  <p>
+                    Fill in the brief below, or ask the client to provide the
+                    details.
+                  </p>
+                  <details>
+                    <summary>Review client brief questions</summary>
+                    <ul>
+                      {projectTemplate.intake.questions.map(
+                        ({ field, label, required }) => (
+                          <li key={field}>
+                            {label}
+                            {required ? " (required for agreement)" : ""}
+                          </li>
+                        ),
+                      )}
+                    </ul>
+                  </details>
+                  {!project && !fields.title.trim() && (
+                    <a
+                      href={`/api/client-requests?projectTemplate=${encodeURIComponent(projectTemplate.id)}#coord-invite`}
+                    >
+                      Start a client request with this template
+                    </a>
+                  )}
+                </section>
+              )}
               {current.group === "Contacts" &&
                 !fields.contact1Name &&
                 !fields.contact2Name && (
@@ -648,12 +713,22 @@ export default function ProjectEditor({
                       {field.type === "textarea" ? (
                         <textarea
                           id={id}
-                          value={fields[field.key]}
+                          value={
+                            field.key === "sourceNotes"
+                              ? projectSourceText(fields)
+                              : fields[field.key]
+                          }
                           rows={3}
                           onChange={(event) =>
                             update({
                               ...fields,
-                              [field.key]: event.target.value,
+                              [field.key]:
+                                field.key === "sourceNotes" && projectTemplate
+                                  ? templateSourceNotes(
+                                      projectTemplate,
+                                      event.target.value,
+                                    )
+                                  : event.target.value,
                             })
                           }
                         />

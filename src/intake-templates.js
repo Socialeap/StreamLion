@@ -1,3 +1,7 @@
+import {
+  PROJECT_TEMPLATES,
+  projectTemplateIntakeId,
+} from "./project-templates.js";
 import { PROJECT_FIELDS, validateFields } from "./project-schema.js";
 import { CLIENT_FIELDS, REQUIRED_FIELDS } from "./client-permissions.js";
 import { CoordinationError, stableJSON } from "./coordination-contract.js";
@@ -413,6 +417,7 @@ export const INTAKE_PRESETS = [
       },
     ],
   },
+  ...PROJECT_TEMPLATES.map(({ intake }) => intake),
 ];
 export const TM_CAPTURE_PRESET = {
   schemaVersion: 1,
@@ -435,3 +440,16 @@ export const TM_CAPTURE_PRESET = {
     },
   ],
 };
+
+export function projectIntakeRecord(template, provider, now) {
+  return reviseIntakeTemplate(
+    null,
+    {
+      id: projectTemplateIntakeId(template),
+      provider,
+      expectedVersion: 0,
+      config: template.intake,
+    },
+    now,
+  );
+}

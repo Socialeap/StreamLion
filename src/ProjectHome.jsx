@@ -31,8 +31,11 @@ import {
   scopeSignature,
   progressLabel,
   measurementEvidence,
+  hasReviewedVisitPhoto,
+  requirementForVisit,
 } from "./workflow";
 import { measurementText } from "./measurements.js";
+import { projectTemplateFor } from "./project-templates.js";
 
 const PANELS = ["Prepare", "On site", "Before leaving", "Delivery"];
 const PANEL_HELP = [
@@ -152,7 +155,17 @@ function ProjectHomeContent({
   ]
     .filter(Boolean)
     .join(", ");
-  const checks = beforeLeaving(project, plan, notes);
+  const projectTemplate = projectTemplateFor(project);
+  const visit = projectTemplate?.visits.find(
+    ({ id }) => id === plan.visitPhase,
+  );
+  const baseline = visit?.id === "baseline";
+  const followUp = visit?.id === "follow-up";
+  const visitNotes = baseline ? plan.baselineNotes || "" : plan.siteLessons;
+  const hasSiteAddress = visit
+    ? Boolean(project.address?.trim())
+    : Boolean(address);
+  const checks = beforeLeaving(project, plan, notes, visit?.id);
   const followUpRecorded =
     checks.length > 0 &&
     checks.every(
@@ -162,10 +175,30 @@ function ProjectHomeContent({
   const shownRequirements = plan.requirements.filter((item) =>
     panel === 3
       ? item.kind === "delivery"
-      : panel === 1
-        ? item.kind !== "delivery"
-        : true,
+      : (!visit || !item.visitPhase || item.visitPhase === visit.id) &&
+        ((panel !== 1 && !visit) || item.kind !== "delivery"),
   );
+  const visitWork =
+    visit &&
+    plan.requirements.filter(
+      (item) =>
+        item.kind !== "delivery" &&
+        (!item.visitPhase || item.visitPhase === visit.id),
+    );
+  const visitNeedsAttention =
+    visitWork &&
+    (!visitWork.length ||
+      plan.scopeSignature !== scopeSignature(project) ||
+      visitWork.some(
+        (item) =>
+          item.state === "todo" ||
+          (["blocked", "not-needed"].includes(item.state) &&
+            !item.reason.trim()) ||
+          (item.state === "done" &&
+            item.kind === "capture" &&
+            item.visitPhase &&
+            !hasReviewedVisitPhoto(project.id, item, notes)),
+      ));
   function update(next) {
     setPlan(next);
     setDirty(true);
@@ -228,26 +261,37 @@ function ProjectHomeContent({
       markBusy("work", false);
     }
   }
+  const matchesEvidenceArea = (item, note) =>
+    !(item.visitPhase && item.kind === "capture") || note.area === item.area;
   const checklist = (
     <>
       <div className="section-heading">
-        <h3>{panel === 3 ? "Delivery tasks" : "Work checklist"}</h3>
+        <h3>
+          {panel === 3
+            ? "Delivery tasks"
+            : visit
+              ? `${visit.label} checklist`
+              : "Work checklist"}
+        </h3>
         <span>
           {
             shownRequirements.filter(
               (item) =>
                 item.state === "done" &&
                 (item.kind !== "measurement" ||
-                  !measurementEvidence(item, notes, project.id).issue),
+                  !measurementEvidence(item, notes, project.id).issue) &&
+                (!(item.visitPhase && item.kind === "capture") ||
+                  hasReviewedVisitPhoto(project.id, item, notes)),
             ).length
           }{" "}
           / {shownRequirements.length} checked
         </span>
       </div>
-      {!plan.requirements.length && (
+      {!shownRequirements.length && (visit || !plan.requirements.length) && (
         <p className="empty-inline">
-          Build tasks from the brief in Prepare, or add a specific requirement
-          below.
+          {visit && panel !== 3
+            ? "Review the requested outputs in Prepare and add concise requirements for this visit below. The full brief stays in project details."
+            : "Build tasks from the brief in Prepare, or add a specific requirement below."}
         </p>
       )}
       {plan.scopeSignature !== scopeSignature(project) && (
@@ -310,6 +354,7 @@ function ProjectHomeContent({
                 <input
                   value={item.area}
                   maxLength={200}
+                  readOnly={!!(item.visitPhase && item.kind === "capture")}
                   onChange={(e) =>
                     changeItem(item.id, { area: e.target.value })
                   }
@@ -330,26 +375,34 @@ function ProjectHomeContent({
               </label>
               <fieldset className="evidence-picker">
                 <legend>Attach field evidence</legend>
-                {!fieldNotes.length && (
-                  <p>No field records yet. Add a note, photo, or voice memo.</p>
+                {!fieldNotes.some((note) =>
+                  matchesEvidenceArea(item, note),
+                ) && (
+                  <p>
+                    {item.visitPhase && item.kind === "capture"
+                      ? "Add and review a photo for this visit and viewpoint."
+                      : "No field records yet. Add a note, photo, or voice memo."}
+                  </p>
                 )}
-                {fieldNotes.map((note) => (
-                  <label className="check-label" key={note.id}>
-                    <input
-                      type="checkbox"
-                      checked={item.evidence.includes(note.id)}
-                      onChange={(e) =>
-                        changeItem(item.id, {
-                          evidence: e.target.checked
-                            ? [...item.evidence, note.id]
-                            : item.evidence.filter((id) => id !== note.id),
-                        })
-                      }
-                    />
-                    {note.area} ·{" "}
-                    {(measurementText(note) || "Voice memo").slice(0, 80)}
-                  </label>
-                ))}
+                {fieldNotes
+                  .filter((note) => matchesEvidenceArea(item, note))
+                  .map((note) => (
+                    <label className="check-label" key={note.id}>
+                      <input
+                        type="checkbox"
+                        checked={item.evidence.includes(note.id)}
+                        onChange={(e) =>
+                          changeItem(item.id, {
+                            evidence: e.target.checked
+                              ? [...item.evidence, note.id]
+                              : item.evidence.filter((id) => id !== note.id),
+                          })
+                        }
+                      />
+                      {note.area} ·{" "}
+                      {(measurementText(note) || "Voice memo").slice(0, 80)}
+                    </label>
+                  ))}
               </fieldset>
               <button onClick={() => onNotes(item.area)}>
                 Add evidence for this area
@@ -399,6 +452,7 @@ function ProjectHomeContent({
                   id: crypto.randomUUID(),
                   label: newLabel.trim(),
                   ...(panel === 3 ? { kind: "delivery" } : {}),
+                  ...(panel !== 3 && visit ? { visitPhase: visit.id } : {}),
                   area: "",
                   state: "todo",
                   reason: "",
@@ -413,8 +467,9 @@ function ProjectHomeContent({
         </button>
       </div>
       <p className="hint">
-        Checked means you accounted for the request. Check scan alignment and
-        platform quality separately.
+        {visit
+          ? "Label each field photo with its visit and viewpoint. Attach the reviewed photo to its checklist item."
+          : "Checked means you accounted for the request. Check scan alignment and platform quality separately."}
       </p>
     </>
   );
@@ -430,6 +485,11 @@ function ProjectHomeContent({
               : "Details need review"}
           </p>
           <h1>{project.title}</h1>
+          {visit && (
+            <p>
+              {projectTemplate.intake.name} · {visit.label}
+            </p>
+          )}
           <p>
             {project.reference || "No customer reference"}{" "}
             {project.companyName && `· ${project.companyName}`}
@@ -488,18 +548,29 @@ function ProjectHomeContent({
             <div className="site-overview">
               <section>
                 <SectionHeading icon={CalendarDays} tone="blue">
-                  Your next visit
+                  {visit?.label || "Your next visit"}
                 </SectionHeading>
-                <p className="visit-time">{visitLabel(project.startLocal)}</p>
-                <p>
-                  {project.timeZone || ""}{" "}
-                  {project.appointmentStatus &&
-                    `· ${project.appointmentStatus}`}
+                <p className="visit-time">
+                  {followUp
+                    ? "Requested visit windows"
+                    : visitLabel(project.startLocal)}
                 </p>
-                <p>{address || "Site address not set"}</p>
-                {calendar && <VisitCalendarActions {...calendar} />}
+                <p className={followUp ? "note-text" : undefined}>
+                  {followUp
+                    ? project.proposedTimes ||
+                      "Confirm the return date with the site contact."
+                    : [project.timeZone, project.appointmentStatus]
+                        .filter(Boolean)
+                        .join(" · ")}
+                </p>
+                <p>
+                  {hasSiteAddress ? address : "Site street address not set"}
+                </p>
+                {calendar && !followUp && (
+                  <VisitCalendarActions {...calendar} />
+                )}
                 <div className="actions">
-                  {address && (
+                  {hasSiteAddress && (
                     <a
                       className="button-link"
                       href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`}
@@ -548,12 +619,54 @@ function ProjectHomeContent({
                 {project.exclusions || "Not recorded"}
               </p>
             </details>
+            {followUp && plan.baselineNotes && (
+              <section
+                className="access-card"
+                aria-label="Baseline viewpoint notes"
+              >
+                <h3>Baseline viewpoint notes</h3>
+                <p className="note-text">{plan.baselineNotes}</p>
+                {plan.visit !== "captured" && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      update({
+                        ...plan,
+                        visitPhase: "baseline",
+                        visit: "in-progress",
+                      })
+                    }
+                  >
+                    Review baseline checklist
+                  </button>
+                )}
+              </section>
+            )}
             <BriefTaskBuilder
               project={project}
               plan={plan}
+              expandTask={(item) =>
+                projectTemplate && item.kind === "capture"
+                  ? projectTemplate.visits.map((visit) =>
+                      requirementForVisit(item, visit),
+                    )
+                  : [item]
+              }
               onChange={(briefDraft) => update({ ...plan, briefDraft })}
               onAdd={(requirements) => {
-                const next = { ...plan, requirements, briefDraft: undefined };
+                const needsBaselineReview =
+                  followUp &&
+                  requirements
+                    .slice(plan.requirements.length)
+                    .some((item) => item.visitPhase === "baseline");
+                const next = {
+                  ...plan,
+                  ...(needsBaselineReview
+                    ? { visitPhase: "baseline", visit: "in-progress" }
+                    : {}),
+                  requirements,
+                  briefDraft: undefined,
+                };
                 // Validate the entire saved payload before replacing the review.
                 validateWorkflow(next);
                 update(next);
@@ -708,14 +821,28 @@ function ProjectHomeContent({
               />
             )}
             <label>
-              Site lessons / customer-agreed exceptions
+              {baseline
+                ? "Baseline viewpoint notes and exceptions"
+                : followUp
+                  ? "Visible changes and exceptions"
+                  : "Site lessons / customer-agreed exceptions"}
               <textarea
-                value={plan.siteLessons}
+                value={visitNotes}
                 maxLength={2000}
                 onChange={(e) =>
-                  update({ ...plan, siteLessons: e.target.value })
+                  update({
+                    ...plan,
+                    [baseline ? "baselineNotes" : "siteLessons"]:
+                      e.target.value,
+                  })
                 }
-                placeholder="Record limitations, follow-up work, or anything to remember for the next visit."
+                placeholder={
+                  baseline
+                    ? "Record the position and direction for each viewpoint, plus any access exceptions."
+                    : followUp
+                      ? "Record what visibly changed, which views could not be matched, and why."
+                      : "Record limitations, follow-up work, or anything to remember for the next visit."
+                }
               />
             </label>
             {followUpRecorded && (
@@ -740,21 +867,37 @@ function ProjectHomeContent({
               <button
                 className="primary"
                 disabled={
-                  checks.length > 0 &&
-                  (!acknowledged ||
-                    (!plan.siteLessons.trim() && !followUpRecorded))
+                  (visit && (!visitNotes.trim() || visitNeedsAttention)) ||
+                  (checks.length > 0 &&
+                    (!acknowledged ||
+                      (!visitNotes.trim() && !followUpRecorded)))
                 }
                 onClick={() => {
-                  update({ ...plan, visit: "captured" });
-                  setPanel(3);
+                  if (
+                    update(
+                      baseline
+                        ? {
+                            ...plan,
+                            visitPhase: "follow-up",
+                            visit: "in-progress",
+                          }
+                        : { ...plan, visit: "captured" },
+                    )
+                  )
+                    setPanel(baseline ? 0 : 3);
                 }}
               >
-                Record capture finished
+                {baseline
+                  ? "Finish baseline and prepare follow-up"
+                  : followUp
+                    ? "Finish follow-up and prepare handover"
+                    : "Record capture finished"}
               </button>
             </div>
             <p className="hint">
-              This records your decision. It does not certify the capture or
-              approve unresolved customer requests.
+              {visit
+                ? "Account for each viewpoint, attach reviewed photos, and record any missed views and why."
+                : "This records your decision. It does not certify the capture or approve unresolved customer requests."}
             </p>
           </>
         )}
@@ -779,7 +922,9 @@ function ProjectHomeContent({
                 className="primary"
                 onClick={openReport}
               >
-                Preview Completion Brief
+                {projectTemplate
+                  ? `Preview ${projectTemplate.handoverTitle}`
+                  : "Preview Completion Brief"}
               </button>
               <button
                 onClick={() =>
@@ -803,6 +948,7 @@ function ProjectHomeContent({
               Delivery status
               <select
                 value={plan.delivery}
+                disabled={!!visit && plan.visit !== "captured"}
                 onChange={(e) => {
                   const next = e.target.value,
                     now = new Date().toISOString();
@@ -848,7 +994,7 @@ function ProjectHomeContent({
                 treating the account as settled.
               </p>
             )}
-            <button onClick={onRepeat}>Start a repeat visit</button>
+            {!visit && <button onClick={onRepeat}>Start a repeat visit</button>}
           </>
         )}
       </fieldset>
