@@ -82,7 +82,13 @@ export default function HandoverReport({
       unavailable = 0;
     try {
       const files = model.records
-        .filter((note) => note.audioId || note.audioUrl)
+        .filter(
+          (note) =>
+            (note.audioId || note.audioUrl) &&
+            !(note.mediaType
+              ? note.mediaType.startsWith("video/")
+              : /^Video: /.test(note.sourceText || note.text)),
+        )
         .slice(0, 10);
       const next = { ...images };
       for (const note of files) {

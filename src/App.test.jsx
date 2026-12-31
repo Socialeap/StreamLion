@@ -88,7 +88,9 @@ test("one photography template choice creates the client brief and both visits i
     fireEvent.click(
       task.getByRole("button", { name: "Add evidence for this area" }),
     );
-    const photo = await ui.findByLabelText(/Add a field photo/);
+    const photo = await ui.findByLabelText(
+      visit === "Baseline" ? "Take photo" : "Choose saved photo",
+    );
     assert.equal(
       ui.getByLabelText("Area").value,
       `${visit} visit · V01 storefront exterior`,
