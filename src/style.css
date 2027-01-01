@@ -136,7 +136,6 @@
   .intake-choices p { min-height: 0; }
   .intake-choices .button-link, .intake-choices button { width: 100%; }
   .wizard-progress.at-start { display: none; }
-  .wizard-starting .wizard-heading { display: none; }
   .wizard-starting .wizard-intro { font-size: 14px; margin: 10px 0 18px; }
   .wizard-starting .intake-choices section > p { margin: 6px 0 16px; }
   .wizard .mobile-section-picker { display: block; }

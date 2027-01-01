@@ -121,8 +121,7 @@
 }
 
 @media (max-width: 620px) {
-  .wizard.wizard-starting .wizard-heading.wizard-template-heading {
-    display: block;
+  .wizard-heading.wizard-template-heading {
     margin-bottom: 12px;
   }
 
