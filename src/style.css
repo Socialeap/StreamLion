@@ -909,14 +909,9 @@ fieldset .form-row {gap:0 18px;}
 .wizard-step-actions {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  width: fit-content;
-  max-width: 100%;
-  margin: 12px auto 24px;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
+  margin: 12px 0 24px;
 }
 .wizard-step-actions > button {
   min-height: 44px;
