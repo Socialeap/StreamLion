@@ -6,6 +6,7 @@ import {
   selectedIntakeTemplate,
   validateIntakeConfig,
   INTAKE_PRESETS,
+  projectIntakeRecord,
 } from "./intake-templates.js";
 import {
   newClientJob,
@@ -15,7 +16,17 @@ import {
 } from "./client-workflow.js";
 import { parseIntake } from "./project-schema.js";
 import { appendReviewedTasks, suggestTasks } from "./brief-tasks.js";
-import { beforeLeaving, readWorkflow, reusableFields } from "./workflow.js";
+import {
+  beforeLeaving,
+  readWorkflow,
+  reusableFields,
+  WORKFLOW_AREA,
+} from "./workflow.js";
+import {
+  PROJECT_TEMPLATES,
+  templateSourceNotes,
+} from "./project-templates.js";
+import { completionBrief } from "../server/completion-brief.js";
 const template = (config = INTAKE_PRESETS[0]) =>
   reviseIntakeTemplate(
     null,
@@ -451,4 +462,35 @@ test("templates can offer several answers and show questions when an answer incl
       }),
     /several answers/,
   );
+});
+
+test("each single-visit preset can prepare its client handover from a reviewed checklist", async () => {
+  for (const preset of PROJECT_TEMPLATES.filter(({ visits }) => !visits)) {
+    const job = jobFor(projectIntakeRecord(preset, "a", 1000));
+    assert.equal(job.intake.id, "intake-builtin-" + preset.id);
+    const accepted = { ...job.fields, deliverables: "Agreed client output" };
+    const confirmed = { ...job, accepted, state: "confirmed" };
+    const project = { ...accepted, id: job.id, sourceNotes: templateSourceNotes(preset) };
+    const plan = readWorkflow([], project);
+    const snapshot = { notes: { heads: [] } };
+    await assert.rejects(
+      () => completionBrief(confirmed, snapshot, "Provider"),
+      /save the finished checklist/,
+    );
+    plan.visit = "captured";
+    for (const item of plan.requirements)
+      if (item.kind !== "delivery") item.state = "done";
+    snapshot.notes.heads.push({
+      recordId: "saved-plan",
+      projectId: job.id,
+      area: WORKFLOW_AREA,
+      reviewState: "reviewed",
+      text: JSON.stringify(plan),
+      updatedAt: new Date(job.updatedAt).toISOString(),
+    });
+    const result = await completionBrief(confirmed, snapshot, "Provider");
+    assert.ok(result.document.includes(preset.handoverTitle));
+    assert.ok(result.document.includes("Agreed client output"));
+    assert.doesNotMatch(result.document, /Visit comparison/);
+  }
 });

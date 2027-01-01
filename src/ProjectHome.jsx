@@ -156,7 +156,7 @@ function ProjectHomeContent({
     .filter(Boolean)
     .join(", ");
   const projectTemplate = projectTemplateFor(project);
-  const visit = projectTemplate?.visits.find(
+  const visit = projectTemplate?.visits?.find(
     ({ id }) => id === plan.visitPhase,
   );
   const baseline = visit?.id === "baseline";
@@ -176,14 +176,14 @@ function ProjectHomeContent({
     panel === 3
       ? item.kind === "delivery"
       : (!visit || !item.visitPhase || item.visitPhase === visit.id) &&
-        ((panel !== 1 && !visit) || item.kind !== "delivery"),
+        ((panel !== 1 && !projectTemplate) || item.kind !== "delivery"),
   );
   const visitWork =
-    visit &&
+    projectTemplate &&
     plan.requirements.filter(
       (item) =>
         item.kind !== "delivery" &&
-        (!item.visitPhase || item.visitPhase === visit.id),
+        (!visit || !item.visitPhase || item.visitPhase === visit.id),
     );
   const visitNeedsAttention =
     visitWork &&
@@ -197,7 +197,10 @@ function ProjectHomeContent({
           (item.state === "done" &&
             item.kind === "capture" &&
             item.visitPhase &&
-            !hasReviewedVisitPhoto(project.id, item, notes)),
+            !hasReviewedVisitPhoto(project.id, item, notes)) ||
+          (item.state === "done" &&
+            item.kind === "measurement" &&
+            measurementEvidence(item, notes, project.id).issue),
       ));
   function update(next) {
     setPlan(next);
@@ -485,9 +488,10 @@ function ProjectHomeContent({
               : "Details need review"}
           </p>
           <h1>{project.title}</h1>
-          {visit && (
+          {projectTemplate && (
             <p>
-              {projectTemplate.intake.name} · {visit.label}
+              {projectTemplate.intake.name}
+              {visit ? ` · ${visit.label}` : ""}
             </p>
           )}
           <p>
@@ -646,7 +650,7 @@ function ProjectHomeContent({
               project={project}
               plan={plan}
               expandTask={(item) =>
-                projectTemplate && item.kind === "capture"
+                projectTemplate?.visits && item.kind === "capture"
                   ? projectTemplate.visits.map((visit) =>
                       requirementForVisit(item, visit),
                     )
@@ -867,7 +871,8 @@ function ProjectHomeContent({
               <button
                 className="primary"
                 disabled={
-                  (visit && (!visitNotes.trim() || visitNeedsAttention)) ||
+                  visitNeedsAttention ||
+                  (visit && !visitNotes.trim()) ||
                   (checks.length > 0 &&
                     (!acknowledged ||
                       (!visitNotes.trim() && !followUpRecorded)))
@@ -897,7 +902,9 @@ function ProjectHomeContent({
             <p className="hint">
               {visit
                 ? "Account for each viewpoint, attach reviewed photos, and record any missed views and why."
-                : "This records your decision. It does not certify the capture or approve unresolved customer requests."}
+                : projectTemplate
+                  ? "Check each requirement or record why it was blocked or unnecessary."
+                  : "This records your decision. It does not certify the capture or approve unresolved customer requests."}
             </p>
           </>
         )}
@@ -942,13 +949,14 @@ function ProjectHomeContent({
                 Add delivery links / payment details
               </button>
             </div>
-            {plan.requirements.some((item) => item.kind === "delivery") &&
+            {(projectTemplate ||
+              plan.requirements.some((item) => item.kind === "delivery")) &&
               checklist}
             <label>
               Delivery status
               <select
                 value={plan.delivery}
-                disabled={!!visit && plan.visit !== "captured"}
+                disabled={!!projectTemplate && plan.visit !== "captured"}
                 onChange={(e) => {
                   const next = e.target.value,
                     now = new Date().toISOString();

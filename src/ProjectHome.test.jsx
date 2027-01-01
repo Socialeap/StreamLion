@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   applyProjectTemplate,
-  PROJECT_TEMPLATES,
+  projectTemplateById,
 } from "./project-templates.js";
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost",
@@ -28,7 +28,7 @@ test("brief-builder viewpoints get separate visit tasks and require their own ph
   const project = {
     ...applyProjectTemplate(
       { title: "Retail photography" },
-      PROJECT_TEMPLATES[0],
+      projectTemplateById("construction-progress-photography-v1"),
     ),
     id: "brief-builder-photography",
     deviceOnly: true,
@@ -89,7 +89,7 @@ test("an oversized photography brief keeps the original outputs and allows tasks
   const project = {
     ...applyProjectTemplate(
       { title: "Retail photography", deliverables },
-      PROJECT_TEMPLATES[0],
+      projectTemplateById("construction-progress-photography-v1"),
     ),
     id: "oversized-photography",
     deviceOnly: true,

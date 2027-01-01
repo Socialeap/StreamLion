@@ -44,6 +44,7 @@ import { googleSignInFailure } from "./google-signin-errors.js";
 import Notes from "./Notes";
 import Measurements from "./MeasurementCapture.jsx";
 import ProjectEditor from "./ProjectEditor";
+import { projectTemplateFor } from "./project-templates.js";
 import Connections from "./Connections";
 import ProjectAnswers from "./ProjectAnswers";
 import ProjectHome from "./ProjectHome";
@@ -737,6 +738,18 @@ export default function App() {
       setSyncBusy(false);
     }
   }
+  function canChangeProjectTemplate(project) {
+    if (!project?.id) return true;
+    const latest = workspace.jobs.find(({ id }) => id === project.id);
+    if (latest?.reviewState !== "draft" || (bookId && !remote)) return false;
+    const scope = latest.deviceOnly ? "local" : bookId;
+    return (
+      !workspace.notes.some(({ jobId }) => jobId === latest.id) &&
+      !current.current?.notes.some(({ jobId }) => jobId === latest.id) &&
+      !readDraft(`${scope}:checklist:${latest.id}`) &&
+      !readDraft(`${scope}:note:${latest.id}`)
+    );
+  }
   async function saveProject(
     fields,
     project,
@@ -745,6 +758,13 @@ export default function App() {
     draftScope,
     step,
   ) {
+    if (
+      projectTemplateFor(fields) !== projectTemplateFor(project) &&
+      !canChangeProjectTemplate(project)
+    )
+      throw new Error(
+        "The project template is fixed after review or when fieldwork is recorded.",
+      );
     let id = project?.id || crypto.randomUUID();
     const draftKey = projectDraftKey(
       project ? bookId || "local" : draftScope || bookId || "local",
@@ -1357,6 +1377,7 @@ export default function App() {
           <ProjectEditor
             key={`${editing.draftScope || bookId || "local"}:${editing.draftId || editing.id || "new"}`}
             project={editing.id ? editing : null}
+            canChangeTemplate={canChangeProjectTemplate(editing)}
             draftId={editing.draftId}
             draftScope={editing.draftScope || bookId || "local"}
             savedStep={editing.savedStep}

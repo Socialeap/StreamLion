@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   applyProjectTemplate,
-  PROJECT_TEMPLATES,
+  projectTemplateById,
+  projectTemplateFor,
+  withProjectTemplate,
 } from "./project-templates.js";
 import { validateFields } from "./project-schema.js";
+import { handoverDocument, handoverModel } from "./handover.js";
 import { newFieldRecord } from "./field-records.js";
 import {
   WORKFLOW_AREA,
@@ -41,7 +44,7 @@ test("truncated viewpoint areas match the area saved with reviewed photos", () =
   const deliverables = `Photograph ${"x".repeat(199 - prefix.length)} east entrance`;
   const photography = applyProjectTemplate(
     { id: "retail", title: "Retail photography", deliverables },
-    PROJECT_TEMPLATES[0],
+    projectTemplateById("construction-progress-photography-v1"),
   );
   const [task] = readWorkflow([], photography).requirements;
   assert.equal(task.area.length, 199);
@@ -74,7 +77,7 @@ test("valid photography briefs that exceed generation limits start with an edita
     const fields = validateFields(
       applyProjectTemplate(
         { title: "Retail photography", deliverables },
-        PROJECT_TEMPLATES[0],
+        projectTemplateById("construction-progress-photography-v1"),
       ),
     );
     const plan = validateWorkflow(
@@ -209,4 +212,47 @@ test("unsupported or duplicate checklist records fail visibly without choosing a
       ),
     /More than one/,
   );
+});
+
+test("three service presets seed their own work and outputs in a single-visit handover", () => {
+  for (const [id, capture, handover] of [
+    ["3d-capture-v1", "Capture the agreed areas", "3D Capture Handover"],
+    ["floor-plan-v1", "Measure the agreed spaces", "Floor Plan Handover"],
+    ["property-photography-v1", "Photograph the priority rooms", "Property Photography Handover"],
+  ]) {
+    const template = projectTemplateById(id);
+    const fields = applyProjectTemplate(
+      { ...project, deliverables: "Client's agreed output" },
+      template,
+    );
+    const plan = validateWorkflow(readWorkflow([], fields));
+    assert.equal(projectTemplateFor(fields), template);
+    assert.equal(plan.visitPhase, undefined);
+    assert.ok(plan.requirements.some(({ label, kind }) =>
+      label.startsWith(capture) && kind === "capture"));
+    assert.ok(plan.requirements.some(({ label, kind }) =>
+      label === "Client's agreed output" && kind === "delivery"));
+    const html = handoverDocument(handoverModel(fields, plan, []));
+    assert.ok(html.includes(handover));
+    assert.ok(html.includes(capture));
+    assert.doesNotMatch(html, /Baseline appointment|Visit comparison/);
+  }
+});
+
+test("changing a draft template retains edited requirements and original source wording", () => {
+  const construction = projectTemplateById("construction-progress-photography-v1");
+  const initial = applyProjectTemplate(
+    { title: "Survey this suite", sourceNotes: "Original scope email" },
+    construction,
+  );
+  const edited = { ...initial, deliverables: "PDF and source CAD as agreed" };
+  const floor = withProjectTemplate(edited, projectTemplateById("floor-plan-v1"));
+  assert.equal(floor.scope, "");
+  assert.equal(floor.exclusions, "");
+  assert.equal(floor.deliverables, edited.deliverables);
+  assert.equal(floor.title, edited.title);
+  assert.deepEqual(withProjectTemplate(floor, undefined), {
+    ...floor,
+    sourceNotes: "Original scope email",
+  });
 });

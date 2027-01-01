@@ -13,6 +13,7 @@ import {
   ClipboardCheck,
 } from "lucide-react";
 import SectionHeading from "./SectionHeading.jsx";
+import ProjectTemplatePicker from "./ProjectTemplatePicker.jsx";
 import {
   PROJECT_FIELDS,
   validateFields,
@@ -31,10 +32,10 @@ import { CURRENCIES } from "./setup-assistant.js";
 import LocationTimezone from "./LocationTimezone.jsx";
 import {
   applyProjectTemplate,
-  PROJECT_TEMPLATES,
   projectSourceText,
   projectTemplateFor,
   templateSourceNotes,
+  withProjectTemplate,
 } from "./project-templates.js";
 import {
   TIME_ZONES,
@@ -49,7 +50,7 @@ const CURRENCY_CODES =
     : CURRENCIES;
 
 const STEPS = [
-  { label: "Start", group: null, title: "Start with your project brief" },
+  { label: "Template", group: null, title: "Industry & template" },
   { label: "Project", group: "Project", title: "Identify the project" },
   { label: "Location", group: "Location", title: "Where is the site?" },
   { label: "People", group: "Contacts", title: "Who is involved?" },
@@ -73,6 +74,7 @@ const STEP_ICONS = [
 
 export default function ProjectEditor({
   project,
+  canChangeTemplate = !project,
   draftId,
   onSave,
   onScrollToTop = (behavior) => window.scrollTo?.({ top: 0, behavior }),
@@ -132,8 +134,10 @@ export default function ProjectEditor({
   const [importStatus, setImportStatus] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const progressRef = useRef(null);
+  const stepHeading = useRef(null);
+  const focusStep = useRef(false);
   const current =
-    projectTemplate && step === 5
+    projectTemplate?.visits && step === 5
       ? { ...STEPS[step], title: "What should both visits cover?" }
       : STEPS[step];
 
@@ -159,6 +163,12 @@ export default function ProjectEditor({
         railBox.width / 2,
       behavior: "smooth",
     });
+  }, [step]);
+
+  useEffect(() => {
+    if (!focusStep.current) return;
+    focusStep.current = false;
+    stepHeading.current?.focus({ preventScroll: true });
   }, [step]);
 
   useEffect(() => {
@@ -211,7 +221,11 @@ export default function ProjectEditor({
 
   function importText(text) {
     try {
-      update(parseIntake(text));
+      const imported = parseIntake(text);
+      const template = canChangeTemplate
+        ? projectTemplateFor(imported) || projectTemplate
+        : projectTemplate;
+      update(withProjectTemplate(imported, template));
       setJson("");
       setImportStatus("Details added. Review each step before saving.");
       goTo(1);
@@ -221,7 +235,13 @@ export default function ProjectEditor({
   }
 
   function usePreparedBrief(proposed) {
-    const next = fillEmptyBriefFields(fields, proposed);
+    const base = canChangeTemplate
+      ? withProjectTemplate(fields, undefined)
+      : { ...fields, sourceNotes: projectSourceText(fields) };
+    const prepared = fillEmptyBriefFields(base, proposed);
+    const next = projectTemplate
+      ? applyProjectTemplate(prepared, projectTemplate)
+      : prepared;
     // Keep the recovery reference if the device cannot safely persist the draft.
     writeDraft(key, { fields: next, base: draftBase });
     setFields(next);
@@ -413,11 +433,15 @@ export default function ProjectEditor({
         <div
           className={step === 0 ? "wizard-body" : "wizard-body section-card"}
         >
-          <div className="wizard-heading">
+          <div className={`wizard-heading${step === 0 ? " wizard-template-heading" : ""}`}>
             <span className="wizard-eyebrow">
               Step {step + 1} of {STEPS.length}
             </span>
-            <div className="heading-with-help">
+            <div
+              className="heading-with-help"
+              ref={stepHeading}
+              tabIndex={-1}
+            >
               <SectionHeading icon={STEP_ICONS[step]} tone="blue">
                 {current.title}
               </SectionHeading>
@@ -426,7 +450,7 @@ export default function ProjectEditor({
                 text={
                   current.group
                     ? GROUP_HELP[current.group]
-                    : "Choose a brief or start with the basics. You can add the other details later."
+                    : "Choose a project template. You can also import a brief or enter your own details."
                 }
               />
             </div>
@@ -440,32 +464,22 @@ export default function ProjectEditor({
 
           {step === 0 ? (
             <div className="wizard-start">
-              {!project && !projectTemplate && (
-                <section
-                  className="project-template-picker"
-                  aria-label="Project templates"
-                >
-                  <h2>Start with a project template</h2>
-                  {PROJECT_TEMPLATES.map((template) => (
-                    <button
-                      type="button"
-                      key={template.id}
-                      disabled={busy}
-                      onClick={() => {
-                        update(applyProjectTemplate(fields, template));
-                        goTo(1);
-                      }}
-                    >
-                      <strong>{template.intake.name}</strong>
-                      <span>{template.pickerSummary}</span>
-                    </button>
-                  ))}
-                </section>
+              {canChangeTemplate ? (
+                <ProjectTemplatePicker
+                  selected={projectTemplate}
+                  disabled={busy || stale}
+                  onSelect={(template) => {
+                    update(withProjectTemplate(fields, template));
+                    focusStep.current = true;
+                    goTo(1);
+                  }}
+                />
+              ) : (
+                <p className="wizard-intro">
+                  Project template:{" "}
+                  <strong>{projectTemplate?.intake.name || "General Project"}</strong>
+                </p>
               )}
-              <p className="wizard-intro">
-                Start from a brief or enter only what you know. You can save as
-                soon as the project has a name.
-              </p>
               <div className="intake-choices">
                 <BriefImporter
                   draftKey={key}
@@ -580,7 +594,12 @@ export default function ProjectEditor({
                                   .join("\n"),
                               }
                             : {}),
-                          sourceNotes: `Provider-approved client defaults from ${template.project.title}. Review against the current brief.`,
+                          sourceNotes: projectTemplate
+                            ? templateSourceNotes(
+                                projectTemplate,
+                                `Provider-approved client defaults from ${template.project.title}. Review against the current brief.`,
+                              )
+                            : `Provider-approved client defaults from ${template.project.title}. Review against the current brief.`,
                         });
                         goTo(1);
                       }
@@ -636,35 +655,46 @@ export default function ProjectEditor({
           ) : (
             <fieldset className="wizard-fields" disabled={busy}>
               <legend className="sr-only">{current.group}</legend>
-              {projectTemplate && current.group === "Project" && (
+              {current.group === "Project" && (
                 <section
                   className="project-template-brief"
-                  aria-label="Client brief"
+                  aria-label={projectTemplate ? "Client brief" : "Project template"}
                 >
-                  <h3>{projectTemplate.intake.name}</h3>
-                  <p>
-                    Fill in the brief below, or ask the client to provide the
-                    details.
-                  </p>
-                  <details>
-                    <summary>Review client brief questions</summary>
-                    <ul>
-                      {projectTemplate.intake.questions.map(
-                        ({ field, label, required }) => (
-                          <li key={field}>
-                            {label}
-                            {required ? " (required for agreement)" : ""}
-                          </li>
-                        ),
-                      )}
-                    </ul>
-                  </details>
-                  {!project && !fields.title.trim() && (
-                    <a
-                      href={`/api/client-requests?projectTemplate=${encodeURIComponent(projectTemplate.id)}#coord-invite`}
+                  <h3>{projectTemplate?.intake.name || "General Project"}</h3>
+                  {canChangeTemplate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        focusStep.current = true;
+                        goTo(0);
+                      }}
                     >
-                      Start a client request with this template
-                    </a>
+                      Change project template
+                    </button>
+                  )}
+                  {projectTemplate && (
+                    <>
+                      <details>
+                        <summary>Review client brief questions</summary>
+                        <ul>
+                          {projectTemplate.intake.questions.map(
+                            ({ field, label, required }) => (
+                              <li key={field}>
+                                {label}
+                                {required ? " (required for agreement)" : ""}
+                              </li>
+                            ),
+                          )}
+                        </ul>
+                      </details>
+                      {!project && !fields.title.trim() && (
+                        <a
+                          href={`/api/client-requests?projectTemplate=${encodeURIComponent(projectTemplate.id)}#coord-invite`}
+                        >
+                          Start a client request with this template
+                        </a>
+                      )}
+                    </>
                   )}
                 </section>
               )}
