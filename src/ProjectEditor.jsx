@@ -429,6 +429,39 @@ export default function ProjectEditor({
           </select>
         </label>
       )}
+      {step > 0 && (
+        <div
+          className="wizard-step-actions"
+          role="group"
+          aria-label="Project step navigation"
+        >
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              focusStep.current = true;
+              goTo(step - 1);
+            }}
+            title="Go to the previous step. Your entries are kept."
+          >
+            <ArrowLeft size={16} aria-hidden="true" /> Back
+          </button>
+          {step < STEPS.length - 1 && (
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() => {
+                focusStep.current = true;
+                goTo(step + 1);
+              }}
+              title="Go to the next step. Unknown fields may be left blank."
+            >
+              Continue <ArrowRight size={16} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
       <form onSubmit={(event) => event.preventDefault()}>
         <div
           className={step === 0 ? "wizard-body" : "wizard-body section-card"}
@@ -957,6 +990,17 @@ export default function ProjectEditor({
                 Quoted fees, invoices, and payments are separate. An estimate
                 does not confirm an end time.
               </p>
+              <button
+                type="button"
+                className="primary finish-save"
+                disabled={
+                  busy || stale || !reviewed || (bookId && !googleReady)
+                }
+                onClick={() => save(true)}
+                title="Save the project after checking its details against the source documents."
+              >
+                {busy ? "Saving…" : "Save reviewed project"}
+              </button>
               <details className="quiet-details">
                 <summary title="Download a copy of the details entered so far.">
                   Need a backup?
@@ -1052,45 +1096,6 @@ export default function ProjectEditor({
             </p>
           )}
         </div>
-
-        {step > 0 && (
-          <div className="wizard-footer">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => goTo(step - 1)}
-              title="Go to the previous step. Your entries are kept."
-            >
-              <ArrowLeft size={16} /> Back
-            </button>
-            <span>
-              Step {step + 1} of {STEPS.length}
-            </span>
-            {step === STEPS.length - 1 ? (
-              <button
-                type="button"
-                className="primary"
-                disabled={
-                  busy || stale || !reviewed || (bookId && !googleReady)
-                }
-                onClick={() => save(true)}
-                title="Save the project after checking its details against the source documents."
-              >
-                {busy ? "Saving…" : "Save reviewed project"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="primary"
-                disabled={busy}
-                onClick={() => goTo(step + 1)}
-                title="Go to the next step. Unknown fields may be left blank."
-              >
-                Continue <ArrowRight size={16} />
-              </button>
-            )}
-          </div>
-        )}
       </form>
     </section>
   );
