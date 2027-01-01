@@ -752,6 +752,7 @@ fieldset .form-row {gap:0 18px;}
   margin-bottom: 48px;
   scrollbar-width: thin;
 }
+.wizard-progress:not(.at-start) { margin-bottom: 0; }
 .wizard-progress ol {
   list-style: none;
   display: grid;
@@ -905,23 +906,25 @@ fieldset .form-row {gap:0 18px;}
   font-weight: 450;
 }
 .wizard-fields .field:nth-child(even) .help-tip-content { left: auto; right: 0; }
-.wizard-footer {
-  position: sticky;
-  bottom: 12px;
-  z-index: 5;
+.wizard-step-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  max-width: 970px;
-  margin: 34px auto 0;
-  padding: 12px;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 12px auto 24px;
+  padding: 4px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 999px;
   background: var(--surface);
-  box-shadow: 0 4px 20px #17241e12;
 }
-.wizard-footer span { color: var(--muted); font-size: 13px; }
+.wizard-step-actions > button {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: .9rem;
+}
+.finish-review .finish-save { margin-block: 8px 12px; }
 .finish-review .check { margin: 22px 0 8px; }
 .finish-review .check input { flex: 0 0 auto; }
 .finish-review .hint { margin: 8px 0; }
@@ -945,8 +948,6 @@ fieldset .form-row {gap:0 18px;}
   .wizard-heading h2 { font-size: 29px; }
   .wizard-fields .form-row { grid-template-columns: 1fr; gap: 16px; }
   .wizard-fields .wide { grid-column: auto; }
-  .wizard-footer { bottom: 82px; }
-  .wizard-footer span { display: none; }
   .start-actions .button-link,
   .start-actions > button { width: 100%; justify-content: center; }
   .starter-steps li { align-items: flex-start; }
@@ -1347,13 +1348,8 @@ section[aria-label="Saved measurement batches"], .home-section, .empty {
   .workspace-app [id*="section-"] {
     scroll-margin-top: 0;
   }
-  .workspace-app .wizard-footer,
   .workspace-app .checklist-save {
     bottom: 12px;
-  }
-  .workspace-app .wizard-footer > button {
-    min-width: 0;
-    white-space: normal;
   }
 }
 
