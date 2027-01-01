@@ -23,10 +23,12 @@ import {
   WORKFLOW_AREA,
 } from "./workflow.js";
 import {
-  PROJECT_TEMPLATES,
+  PROJECT_TEMPLATE_OPTIONS,
+  projectTemplateFromIntake,
   templateSourceNotes,
 } from "./project-templates.js";
 import { completionBrief } from "../server/completion-brief.js";
+import { emptyProductionPlan } from "./production-plan.js";
 const template = (config = INTAKE_PRESETS[0]) =>
   reviseIntakeTemplate(
     null,
@@ -465,7 +467,7 @@ test("templates can offer several answers and show questions when an answer incl
 });
 
 test("each single-visit preset can prepare its client handover from a reviewed checklist", async () => {
-  for (const preset of PROJECT_TEMPLATES.filter(({ visits }) => !visits)) {
+  for (const preset of PROJECT_TEMPLATE_OPTIONS.filter(({ visits, production }) => !visits && !production)) {
     const job = jobFor(projectIntakeRecord(preset, "a", 1000));
     assert.equal(job.intake.id, "intake-builtin-" + preset.id);
     const accepted = { ...job.fields, deliverables: "Agreed client output" };
@@ -492,5 +494,59 @@ test("each single-visit preset can prepare its client handover from a reviewed c
     assert.ok(result.document.includes(preset.handoverTitle));
     assert.ok(result.document.includes("Agreed client output"));
     assert.doesNotMatch(result.document, /Visit comparison/);
+  }
+});
+
+test("production forms and handovers retain the agreed ground and aerial workflow", async () => {
+  for (const preset of PROJECT_TEMPLATE_OPTIONS.filter(({ production }) => production)) {
+    const job = jobFor(projectIntakeRecord(preset, "a", 1000));
+    assert.equal(projectTemplateFromIntake(job.intake), preset);
+    assert.ok(job.intake.questions.some(({ field }) => field === "scope"));
+    assert.ok(job.intake.questions.some(({ field }) => field === "notes"));
+    const accepted = { ...job.fields };
+    const confirmed = { ...job, accepted, state: "confirmed" };
+    const project = { ...accepted, id: job.id, sourceNotes: templateSourceNotes(preset) };
+    const plan = readWorkflow([], project);
+    assert.equal(plan.requirements.some(({ label, kind }) => kind === "capture" && label.startsWith("Ground:")), Boolean(preset.production.ground));
+    assert.equal(plan.requirements.some(({ label, kind }) => kind === "capture" && label.startsWith("Aerial:")), Boolean(preset.production.aerial));
+    plan.visit = "captured";
+    for (const item of plan.requirements)
+      if (item.kind !== "delivery") item.state = "done";
+    const head = {
+      recordId: "checklist",
+      projectId: job.id,
+      area: WORKFLOW_AREA,
+      reviewState: "reviewed",
+      text: JSON.stringify(plan),
+      updatedAt: new Date(job.updatedAt).toISOString(),
+    };
+    const snapshot = { notes: { heads: [head] } };
+    await assert.rejects(
+      () => completionBrief(confirmed, snapshot, "Provider"),
+      /save the finished checklist/,
+    );
+    plan.production = {
+      ...emptyProductionPlan,
+      crew: "Private test roster",
+      gear: "Private test kit",
+      pilot: preset.production.aerial ? "Private Test Pilot" : "",
+      flightDecision: preset.production.aerial ? "no-go" : "pending",
+      flightNote: preset.production.aerial ? "Weather hold. Aerial reshoot due." : "",
+    };
+    head.text = JSON.stringify(plan);
+    if (preset.production.aerial) {
+      await assert.rejects(() => completionBrief(confirmed, snapshot, "Provider"));
+      for (const item of plan.requirements.filter(({ label }) => label.startsWith("Aerial:"))) {
+        item.state = "blocked";
+        item.reason = "Weather hold";
+      }
+    }
+    head.text = JSON.stringify(plan);
+    const { document } = await completionBrief(confirmed, snapshot, "Provider");
+    assert.ok(document.includes(preset.handoverTitle.replaceAll("&", "&amp;")));
+    assert.match(document, /Shot list and delivery record/);
+    if (preset.production.aerial)
+      assert.match(document, /Pilot recorded no-go[\s\S]*Aerial reshoot due/);
+    assert.doesNotMatch(document, /Private test roster|Private test kit|Private Test Pilot/);
   }
 });

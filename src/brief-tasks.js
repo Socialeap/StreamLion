@@ -1,4 +1,5 @@
 import { CHECKLIST_MAX_TASKS } from "./checklist-limits.js";
+import { productionShot } from "./production-plan.js";
 // Local, conservative suggestions. Source wording always travels with the task;
 // a provider reviews the suggestions before they become the working checklist.
 export const TASK_KINDS = ["capture", "measurement", "delivery", "review"];
@@ -136,6 +137,8 @@ function fromPassage(source) {
   // A condition may qualify several actions. Keep the whole passage unresolved
   // rather than splitting it into unconditional positive work.
   if (limitation.test(text)) return [make(`Review limitation: ${text}`)];
+  const shot = productionShot(text);
+  if (shot) return [make(shot.label, shot.kind, shot.area)];
   // A leading location can qualify the following action. Do not detach it and
   // invent a generic space such as "room" for a measurement.
   if (

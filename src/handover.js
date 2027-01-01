@@ -7,6 +7,7 @@ import {
 } from "./workflow.js";
 import { measurementText, measurementNeedsReview } from "./measurements.js";
 import { projectTemplateFor } from "./project-templates.js";
+import { emptyProductionPlan, flightDecisions } from "./production-plan.js";
 
 export function safeReportUrl(value) {
   try {
@@ -132,6 +133,9 @@ export function handoverMarkup(model, images = {}) {
     .filter(Boolean)
     .join(", ");
   const repeatVisits = Boolean(template?.visits);
+  const aerial = template?.production?.aerial
+    ? plan.production || emptyProductionPlan
+    : null;
   const links = ["reference1", "reference2", "document1", "document2"].filter(
     (prefix) => p[`${prefix}Url`],
   );
@@ -144,9 +148,10 @@ export function handoverMarkup(model, images = {}) {
     <div class="report-title"><p class="report-eyebrow">PROVIDER'S FIELD RECORD</p><h1>${text(p.title, "Untitled project")}</h1><p>${text(p.reference, "No customer reference")}${p.companyName ? ` · ${escape(p.companyName)}` : ""}</p></div>
     <dl class="report-facts"><div><dt>Site</dt><dd>${text(repeatVisits && !p.address ? "" : address, repeatVisits ? "Street address not recorded" : "Not recorded")}</dd></div><div><dt>${repeatVisits ? "Baseline appointment" : "Visit"}</dt><dd>${text(p.startLocal?.replace("T", " at "))}${p.timeZone ? ` · ${escape(p.timeZone)}` : ""}</dd></div>${repeatVisits && p.proposedTimes ? `<div><dt>Requested visit windows</dt><dd class="report-wording">${escape(p.proposedTimes)}</dd></div>` : ""}<div><dt>Record source</dt><dd>${text(model.origin)}${model.asOf ? ` · checked ${escape(date(model.asOf))}` : ""}</dd></div><div><dt>Report prepared</dt><dd>${escape(date(model.generatedAt))}</dd></div></dl>
     ${warnings.length || omitted ? `<section class="report-attention"><h2>Outstanding work / review</h2><ul>${warnings.map((item) => `<li><strong>${escape(item.label)}</strong> — ${escape(item.detail)}</li>`).join("")}${omitted ? `<li>${omitted} unchecked field record${omitted === 1 ? " is" : "s are"} omitted from the details below. Review in Field notes before sending.</li>` : ""}</ul></section>` : ""}
+    ${aerial ? `<section><h2>Aerial coverage</h2><p>${escape(flightDecisions[aerial.flightDecision])}</p>${aerial.flightNote ? `<p class="report-wording">${escape(aerial.flightNote)}</p>` : ""}</section>` : ""}
     <section><h2>Requested work</h2><p class="report-wording">${text(p.scope)}</p>${p.exclusions ? `<h3>Excluded work</h3><p class="report-wording">${escape(p.exclusions)}</p>` : ""}<h3>Requested outputs</h3><p class="report-wording">${text(p.deliverables)}</p></section>
     ${repeatVisits ? `<section><h2>Visit comparison</h2><h3>Baseline viewpoint notes</h3><p class="report-wording">${text(plan.baselineNotes)}</p><h3>Visible changes and exceptions</h3><p class="report-wording">${text(plan.siteLessons)}</p></section>` : plan.siteLessons ? `<section><h2>Exceptions and follow-up</h2><p class="report-wording">${escape(plan.siteLessons)}</p></section>` : ""}
-    <section><h2>${repeatVisits ? "Viewpoint and delivery record" : "Requirement record"}</h2>${requirements.length ? `<table><thead><tr><th>Task / source</th><th>Provider's record</th></tr></thead><tbody>${requirements.map((item) => `<tr><td>${item.visitLabel ? `<small class="report-eyebrow">${escape(item.visitLabel)}</small><br>` : ""}<strong>${escape(item.label)}</strong>${item.area ? `<p>${escape(item.area)}</p>` : ""}${item.source ? `<blockquote><small>${escape(item.source.name)}${item.source.page ? ` · page ${item.source.page}` : ""}</small>${escape(item.source.quote)}</blockquote>` : ""}</td><td><strong>${escape(item.displayState)}</strong>${item.reason ? `<p class="report-wording">${escape(item.reason)}</p>` : ""}${item.linked.length ? `<small>Evidence: ${item.linked.map((note) => `${escape(note.area)} (${escape(note.id.slice(0, 8))})${!note.reviewed ? " · needs review" : ""}${note.pendingBookId ? " · waiting for Google" : ""}`).join("; ")}</small>` : ""}</td></tr>`).join("")}</tbody></table>` : "<p>No work checklist has been recorded.</p>"}</section>
+    <section><h2>${repeatVisits ? "Viewpoint and delivery record" : template?.production ? "Shot list and delivery record" : "Requirement record"}</h2>${requirements.length ? `<table><thead><tr><th>Task / source</th><th>Provider's record</th></tr></thead><tbody>${requirements.map((item) => `<tr><td>${item.visitLabel ? `<small class="report-eyebrow">${escape(item.visitLabel)}</small><br>` : ""}<strong>${escape(item.label)}</strong>${item.area ? `<p>${escape(item.area)}</p>` : ""}${item.source ? `<blockquote><small>${escape(item.source.name)}${item.source.page ? ` · page ${item.source.page}` : ""}</small>${escape(item.source.quote)}</blockquote>` : ""}</td><td><strong>${escape(item.displayState)}</strong>${item.reason ? `<p class="report-wording">${escape(item.reason)}</p>` : ""}${item.linked.length ? `<small>Evidence: ${item.linked.map((note) => `${escape(note.area)} (${escape(note.id.slice(0, 8))})${!note.reviewed ? " · needs review" : ""}${note.pendingBookId ? " · waiting for Google" : ""}`).join("; ")}</small>` : ""}</td></tr>`).join("")}</tbody></table>` : "<p>No work checklist has been recorded.</p>"}</section>
     <section><h2>${escape(template?.evidenceTitle || "Field evidence and room readings")}</h2>${
       records.length
         ? records

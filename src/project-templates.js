@@ -1,3 +1,5 @@
+import { droneCoverage, locationVideo, withAerialCoverage } from "./production-templates.js";
+
 const spatialIntake = {
   name: "3D capture",
   description:
@@ -277,10 +279,22 @@ const constructionProgressPhotography = {
 export const PROJECT_TEMPLATES = [
   ...standardTemplates,
   constructionProgressPhotography,
+  locationVideo,
+  droneCoverage,
 ];
 
+const aerialVariants = [
+  standardTemplates.find(({ id }) => id === "property-photography-v1"),
+  locationVideo,
+].map(withAerialCoverage);
+export const PROJECT_TEMPLATE_OPTIONS = [...PROJECT_TEMPLATES, ...aerialVariants];
+
+export function aerialTemplateFor(baseId) {
+  return aerialVariants.find((template) => template.baseId === baseId);
+}
+
 export function projectTemplateById(id) {
-  return PROJECT_TEMPLATES.find((template) => template.id === id);
+  return PROJECT_TEMPLATE_OPTIONS.find((template) => template.id === id);
 }
 
 export const projectTemplateIntakeId = (template) =>
@@ -288,7 +302,7 @@ export const projectTemplateIntakeId = (template) =>
 
 export function projectTemplateFromIntake(intake) {
   return intake?.version === 1
-    ? PROJECT_TEMPLATES.find(
+    ? PROJECT_TEMPLATE_OPTIONS.find(
         (template) => projectTemplateIntakeId(template) === intake.id,
       )
     : undefined;
