@@ -20,7 +20,7 @@ const STATES = ["todo", "done", "blocked", "not-needed"];
 export const VISIT_STATES = ["not-started", "in-progress", "captured"];
 export const DELIVERY_STATES = ["not-sent", "sent", "accepted"];
 const VISIT_PHASES = new Set(
-  PROJECT_TEMPLATES.flatMap(({ visits }) => visits.map(({ id }) => id)),
+  PROJECT_TEMPLATES.flatMap(({ visits = [] }) => visits.map(({ id }) => id)),
 );
 
 export function scopeSignature(project) {
@@ -142,7 +142,11 @@ export function readWorkflow(notes, project) {
   const initial = {
     kind: KIND,
     version: 1,
-    requirements: template ? visitRequirements(project, template) : [],
+    requirements: template?.visits
+      ? visitRequirements(project, template)
+      : template
+        ? standardRequirements(project, template)
+        : [],
     visit: "not-started",
     delivery: "not-sent",
     scopeSignature: scopeSignature(project),
@@ -150,7 +154,7 @@ export function readWorkflow(notes, project) {
     acceptedAt: "",
     templateName: "",
     siteLessons: "",
-    ...(template
+    ...(template?.visits
       ? { visitPhase: template.visits[0].id, baselineNotes: "" }
       : {}),
   };
@@ -199,6 +203,26 @@ function newRequirement(label, id) {
     reason: "",
     evidence: [],
   };
+}
+
+function standardRequirements(project, template) {
+  const outputs = briefRequirementLabels(project);
+  if (
+    !requirementLabelsFit(outputs) ||
+    outputs.length + template.checklist.length > CHECKLIST_MAX_TASKS
+  )
+    return [];
+  return [
+    ...template.checklist.map(({ label, kind }, index) => ({
+      ...newRequirement(label, `template-${index + 1}`),
+      kind,
+    })),
+    ...outputs.map((label, index) => ({
+      ...newRequirement(label, `requested-output-${index + 1}`),
+      kind: "delivery",
+      source: { field: "deliverables", name: "Requested outputs", quote: label },
+    })),
+  ];
 }
 
 function visitRequirements(project, template) {
@@ -280,7 +304,7 @@ export function beforeLeaving(project, plan, notes, visitPhase) {
     .map((item) => ({
       label:
         !visitPhase && item.visitPhase
-          ? `${template?.visits.find(({ id }) => id === item.visitPhase)?.label || item.visitPhase} · ${item.label}`
+          ? `${template?.visits?.find(({ id }) => id === item.visitPhase)?.label || item.visitPhase} · ${item.label}`
           : item.label,
       detail: item.state === "blocked" ? item.reason : "Not yet checked",
       state: item.state,
@@ -471,7 +495,7 @@ export function deliverySummary(project, plan, notes) {
         `- ${item.label}${item.area ? ` (${item.area})` : ""}: ${item.state === "done" ? "Checked by provider" : item.state === "todo" ? "Not yet checked" : item.state}${item.reason ? ` — ${item.reason}` : ""}${item.evidence.length ? `\n  Evidence: ${item.evidence.map((id) => fieldNotes.find((note) => note.id === id)?.area || "Unavailable field record").join(", ")}` : ""}`,
     ),
     "",
-    ...(template
+    ...(template?.visits
       ? [
           `Baseline viewpoint notes: ${plan.baselineNotes || "Not recorded"}`,
           `Visible changes and exceptions: ${plan.siteLessons || "Not recorded"}`,
@@ -505,9 +529,9 @@ export function deliverySummary(project, plan, notes) {
     "",
     `Delivery: ${plan.delivery === "not-sent" ? "Not recorded as sent" : plan.delivery}${plan.deliveredAt ? ` (${plan.deliveredAt})` : ""}`,
     ...(plan.acceptedAt ? [`Acceptance recorded: ${plan.acceptedAt}`] : []),
-    template
+    template?.visits
       ? "Checked viewpoints reflect the provider's recorded work."
-      : "Checked requirements describe the provider's record, not an automatic verification of scan quality.",
+      : "Checked requirements describe the provider's record, not an automatic verification of work quality.",
   ].join("\n");
 }
 

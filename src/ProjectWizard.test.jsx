@@ -102,7 +102,7 @@ test("starting a preparation is disabled while saving a new draft", async (t) =>
     target: { value: "Saving draft" },
   });
   fireEvent.click(
-    ui.getByRole("button", { name: "Step 1: Start with your project brief" }),
+    ui.getByRole("button", { name: "Step 1: Industry & template" }),
   );
   fireEvent.click(ui.getByRole("button", { name: "Save draft on device" }));
   try {
@@ -158,7 +158,7 @@ test("mocked in-app brief requires explicit review, preserves existing draft fie
     target: { value: "My existing title" },
   });
   fireEvent.click(
-    ui.getByRole("button", { name: "Step 1: Start with your project brief" }),
+    ui.getByRole("button", { name: "Step 1: Industry & template" }),
   );
   fireEvent.click(
     ui.getByRole("button", { name: "Upload files or paste text" }),
@@ -297,7 +297,7 @@ test("invalid, oversized and unreadable imports preserve the existing draft and 
   });
   const before = readDraft(projectDraftKey("brief-errors", "new"));
   fireEvent.click(
-    ui.getByRole("button", { name: "Step 1: Start with your project brief" }),
+    ui.getByRole("button", { name: "Step 1: Industry & template" }),
   );
   fireEvent.click(
     ui.getByRole("button", { name: "Import saved project details" }),
@@ -419,7 +419,7 @@ test("empty client-template selection leaves custom draft details unchanged", as
     target: { value: "0" },
   });
   fireEvent.change(ui.getByLabelText(templateLabel), { target: { value: "" } });
-  assert.ok(ui.getByRole("heading", { name: "Start with your project brief" }));
+  assert.ok(ui.getByRole("heading", { name: "Industry & template" }));
   await act(async () =>
     fireEvent.click(ui.getByRole("button", { name: "Save draft on device" })),
   );
@@ -1034,4 +1034,46 @@ test("project location suggestion confirms into the draft and exported project w
   const exported = JSON.parse(ui.getByLabelText("Project details JSON").value);
   assert.equal(exported.fields.timeZone, "America/New_York");
   assert.equal(exported.fields.startLocal, "2026-11-04T10:00");
+});
+
+test("the first step browses templates without changing a draft and switches its defaults on selection", (t) => {
+  t.after(cleanup);
+  localStorage.clear();
+  const scope = "template-picker";
+  const key = projectDraftKey(scope, "new");
+  const ui = render(
+    <ProjectEditor draftScope={scope} onSave={async () => {}} onCancel={() => {}} />,
+  );
+  const click = (name) => fireEvent.click(ui.getByRole("button", { name, exact: true }));
+  const picker = () => within(ui.getByRole("region", { name: "Project templates" }));
+  assert.ok(ui.getByRole("heading", { name: "Industry & template" }));
+  assert.ok(picker().getByRole("heading", { name: "General Project" }));
+
+  click("Next template");
+  assert.ok(picker().getByRole("heading", { name: "3D capture" }));
+  assert.equal(readDraft(key), null);
+  click("Use 3D capture");
+  assert.match(readDraft(key).fields.deliverables, /3D tour/);
+  fireEvent.change(ui.getByLabelText("Project name"), {
+    target: { value: "Survey this suite" },
+  });
+
+  click("Step 1: Industry & template");
+  assert.ok(picker().getByRole("heading", { name: "3D capture" }));
+  fireEvent.keyDown(picker().getByRole("button", { name: "Next template" }), {
+    key: "ArrowRight",
+  });
+  click("Use Floor plan");
+  assert.equal(ui.getByLabelText("Project name").value, "Survey this suite");
+  assert.match(readDraft(key).fields.deliverables, /^Floor plan/);
+  click("Step 1: Industry & template");
+  const slide = picker().getByRole("group", { name: "3 of 5" });
+  fireEvent.touchStart(slide, { touches: [{ clientX: 175, clientY: 80 }] });
+  fireEvent.touchEnd(slide, { changedTouches: [{ clientX: 40, clientY: 87 }] });
+  assert.ok(picker().getByRole("heading", { name: "Property photography" }));
+  click("Show General Project template");
+  click("Use General Project");
+  assert.equal(readDraft(key).fields.sourceNotes, "");
+  assert.equal(readDraft(key).fields.deliverables, "");
+  assert.equal(ui.getByLabelText("Project name").value, "Survey this suite");
 });

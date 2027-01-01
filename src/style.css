@@ -4,6 +4,7 @@
 @import "./welcome-screen.css";
 @import "./app-navigation.css";
 @import "./setup-assistant.css";
+@import "./project-template-picker.css";
 
 .project-stages { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 28px; }
 .project-stages button { border: 1px solid var(--line); justify-content: center; }
@@ -86,10 +87,6 @@
 }
 .context-preview { max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .intake-choices { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 18px; margin-bottom: 24px; }
-.project-template-picker { margin-block: 0 22px; }
-.project-template-picker h2 { font-size: 1.15rem; margin: 0 0 10px; }
-.project-template-picker button { display: grid; gap: 4px; width: min(100%, 34rem); padding: 14px 16px; text-align: left; }
-.project-template-picker button span { font-size: 0.9rem; font-weight: 400; }
 .project-template-brief { border-block-end: 1px solid var(--line); margin-block: 0 18px; padding-block-end: 16px; }
 .project-template-brief h3 { margin: 0 0 6px; }
 .project-template-brief details { margin-block: 10px; }
@@ -139,7 +136,6 @@
   .intake-choices p { min-height: 0; }
   .intake-choices .button-link, .intake-choices button { width: 100%; }
   .wizard-progress.at-start { display: none; }
-  .wizard-starting .wizard-heading { display: none; }
   .wizard-starting .wizard-intro { font-size: 14px; margin: 10px 0 18px; }
   .wizard-starting .intake-choices section > p { margin: 6px 0 16px; }
   .wizard .mobile-section-picker { display: block; }

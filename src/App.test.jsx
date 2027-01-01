@@ -54,7 +54,8 @@ test("one photography template choice creates the client brief and both visits i
   await enterWorkspace(ui);
   await ui.findByRole("heading", { name: "Projects" });
   fireEvent.click(ui.getAllByRole("button", { name: "Create project" })[0]);
-  stage(/Construction Progress Photography/);
+  stage("Previous template");
+  stage("Use Construction Progress Photography");
 
   const brief = within(ui.getByRole("region", { name: "Client brief" }));
   assert.match(
