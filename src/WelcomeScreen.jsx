@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { fetchRead } from "./network.js";
 
+const REPLAY_READ_MS = 6000;
+
 const stages = [
   ["share", "Share", -0.31, -0.3],
   ["agree", "Agree", 0.31, -0.3],
@@ -30,10 +32,12 @@ export default function WelcomeScreen({
 }) {
   const root = useRef(null);
   const canAnimate =
-    animate &&
     typeof HTMLElement !== "undefined" &&
     typeof HTMLElement.prototype.animate === "function";
-  const [motion, setMotion] = useState(canAnimate ? "pending" : "static");
+  const [replayCount, setReplayCount] = useState(0);
+  const [motion, setMotion] = useState(
+    animate && canAnimate ? "pending" : "static",
+  );
   const [config, setConfig] = useState(null);
   const [configLoading, setConfigLoading] = useState(true);
   useEffect(() => {
@@ -65,20 +69,32 @@ export default function WelcomeScreen({
   }, [checking, connected]);
 
   useEffect(() => {
-    if (!canAnimate) return;
+    const replaying = replayCount > 0;
+    if (!animate && !replaying) {
+      setMotion("static");
+      return;
+    }
     const element = root.current;
     const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (!canAnimate || media?.matches) {
+      if (!replaying) {
+        setMotion("static");
+        return;
+      }
+      setMotion("reading");
+      const reading = setTimeout(() => setMotion("static"), REPLAY_READ_MS);
+      return () => clearTimeout(reading);
+    }
+    const cables = element.querySelector(".welcome-cables");
     const animations = [];
+    setMotion("pending");
     let cancelled = false;
     const settle = () => {
       cancelled = true;
       animations.forEach((animation) => animation.cancel());
+      cables.replaceChildren();
       setMotion("static");
     };
-    if (media?.matches) {
-      settle();
-      return;
-    }
     media?.addEventListener("change", settle);
     // Account controls remain usable during a slow mobile asset load.
     // A late font must never suppress the explanatory animation.
@@ -119,7 +135,7 @@ export default function WelcomeScreen({
       const { width, height } = element
         .querySelector(".welcome-logo-stage")
         .getBoundingClientRect();
-      const cables = element.querySelector(".welcome-cables");
+      const pullStart = replaying ? 395 + REPLAY_READ_MS : 3100;
       for (const [i, node] of [
         ...element.querySelectorAll(".welcome-node"),
       ].entries()) {
@@ -134,8 +150,8 @@ export default function WelcomeScreen({
         wrap.append(cable);
         cables.append(wrap);
         const outer = `translate(${x - 27}px,${y - 27}px)`;
-        // Complete set visible at 395ms; hold it for 2.705s before pulling.
-        const pull = 3100 + i * 20,
+        // All six stages are visible by 395ms.
+        const pull = pullStart + i * 20,
           duration = pull + 530;
         add(
           node,
@@ -227,14 +243,20 @@ export default function WelcomeScreen({
         ],
         { duration: 350, delay: 180, easing: easeOut },
       );
-      // Last pull ends at 3730ms. Tagline enters only after every icon is gone.
+      // The tagline enters after the last stage retracts.
       add(
         element.querySelector(".welcome-tagline"),
         [
           { opacity: 0, transform: "translateY(5px)" },
           { opacity: 1, transform: "translateY(0)" },
         ],
-        { duration: 300, delay: 3780, easing: easeOut },
+        { duration: 300, delay: pullStart + 680, easing: easeOut },
+      );
+      Promise.all(animations.map((animation) => animation.finished)).then(
+        () => {
+          if (!cancelled) settle();
+        },
+        () => {}, // Cancellation is handled by the replay or unmount cleanup.
       );
     });
     // Mobile browser bars resize height during cold startup and ordinary scroll.
@@ -251,9 +273,9 @@ export default function WelcomeScreen({
       animations.forEach((animation) => animation.cancel());
       media?.removeEventListener("change", settle);
       window.removeEventListener("resize", resize);
-      element.querySelector(".welcome-cables").replaceChildren();
+      cables.replaceChildren();
     };
-  }, []);
+  }, [animate, canAnimate, replayCount]);
 
   const disabled = !ready || checking || busy;
   const oauthReady =
@@ -288,10 +310,17 @@ export default function WelcomeScreen({
       aria-labelledby="welcome-brand"
     >
       <div className="welcome-composition">
-        <div className="welcome-logo-stage" aria-hidden="true">
-          <div className="welcome-cables" />
+        <div className="welcome-logo-stage">
+          <div className="welcome-cables" aria-hidden="true" />
           {stages.map(([asset, title, x, y]) => (
-            <div className="welcome-node" data-x={x} data-y={y} key={asset}>
+            <div
+              className="welcome-node"
+              aria-hidden="true"
+              data-x={x}
+              data-y={y}
+              style={{ "--node-x": `${x * 100}%`, "--node-y": `${y * 100}%` }}
+              key={asset}
+            >
               <img
                 src={`/welcome/${asset}.webp`}
                 alt=""
@@ -301,8 +330,15 @@ export default function WelcomeScreen({
               <span>{title}</span>
             </div>
           ))}
-          <div className="welcome-lion-anchor">
+          <button
+            className="welcome-lion-anchor"
+            type="button"
+            aria-label="Replay workflow animation"
+            title="Replay workflow animation"
+            onClick={() => setReplayCount((count) => count + 1)}
+          >
             <svg
+              aria-hidden="true"
               viewBox="180 210 900 920"
               className="welcome-lion"
               focusable="false"
@@ -325,7 +361,7 @@ export default function WelcomeScreen({
                 filter="url(#welcome-mint-palette)"
               />
             </svg>
-          </div>
+          </button>
         </div>
         <h1 id="welcome-brand">StreamLion</h1>
         <p className="welcome-tagline">

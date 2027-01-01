@@ -54,8 +54,12 @@
   margin: 0 auto 40px;
   position: relative;
 }
-.welcome-lion-anchor {
+.welcome-screen .welcome-lion-anchor {
   position: absolute;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
   width: 116px;
   height: 120px;
   left: 50%;
@@ -91,6 +95,12 @@
   opacity: 0;
   pointer-events: none;
   transform-origin: 27px 27px;
+}
+.welcome-screen[data-motion="reading"] .welcome-node {
+  left: calc(50% + var(--node-x));
+  top: calc(50% + var(--node-y));
+  transform: translate(-27px, -27px);
+  opacity: 1;
 }
 .welcome-node img {
   display: block;
@@ -350,7 +360,7 @@
   .welcome-screen .welcome-primary:active {
     transform: none;
   }
-  .welcome-node,
+  .welcome-screen:not([data-motion="reading"]) .welcome-node,
   .welcome-cables {
     display: none;
   }

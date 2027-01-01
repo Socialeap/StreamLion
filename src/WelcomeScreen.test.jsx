@@ -12,15 +12,21 @@ Object.assign(globalThis, {
   HTMLElement: dom.window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
 });
-const { render, cleanup, waitFor, act } =
+const { render, fireEvent, cleanup, waitFor, act } =
   await import("@testing-library/react");
 const { default: WelcomeScreen } = await import("./WelcomeScreen.jsx");
 let animations;
 test.beforeEach(() => {
   animations = [];
   dom.window.Element.prototype.animate = function (frames, options) {
+    let finish;
+    const finished = new Promise((resolve) => {
+      finish = resolve;
+    });
     const animation = {
       target: this,
+      finished,
+      finish,
       frames,
       options,
       cancelled: false,
@@ -48,9 +54,10 @@ test.beforeEach(() => {
 });
 test.afterEach(cleanup);
 test.after(() => dom.window.close());
-const opener = () =>
+const opener = (animate = true) =>
   render(
     <WelcomeScreen
+      animate={animate}
       ready
       connected
       account="qa@example.com"
@@ -130,4 +137,40 @@ test("slow image loading never reveals the tagline before the pull or restarts a
   await act(async () => release());
   assert.equal(ui.getByRole("main").dataset.motion, "static");
   assert.equal(animations.length, 0);
+});
+
+test("the lion replays a finished opener with a longer reading hold and supports repeated clicks", async () => {
+  const ui = opener();
+  const root = ui.getByRole("main");
+  const replay = ui.getByRole("button", { name: "Replay workflow animation" });
+  await waitFor(() => assert.equal(root.dataset.motion, "playing"));
+  await act(async () => animations.forEach((animation) => animation.finish()));
+  assert.equal(root.dataset.motion, "static");
+  assert.equal(root.querySelectorAll(".welcome-cable-wrap").length, 0);
+
+  fireEvent.click(replay);
+  await waitFor(() => assert.equal(root.dataset.motion, "playing"));
+  const previousRun = animations.filter((animation) => !animation.cancelled);
+  const firstLabel = previousRun.find(({ target }) => target.matches(".welcome-node span"));
+  assert.equal(firstLabel.options.delay - 395, 6000);
+  fireEvent.click(replay);
+  await waitFor(() =>
+    assert(previousRun.every((animation) => animation.cancelled)),
+  );
+  await waitFor(() =>
+    assert.equal(root.querySelectorAll(".welcome-cable-wrap").length, 6),
+  );
+  assert.equal(root.dataset.motion, "playing");
+});
+
+test("the lion can show workflow stages with autoplay disabled and reduced motion on", async () => {
+  window.matchMedia = () => ({ matches: true });
+  const ui = opener(false);
+  const root = ui.getByRole("main");
+  assert.equal(root.dataset.motion, "static");
+  fireEvent.click(ui.getByRole("button", { name: "Replay workflow animation" }));
+  assert.equal(root.dataset.motion, "reading");
+  assert.equal(root.querySelectorAll(".welcome-node").length, 6);
+  assert.equal(animations.length, 0);
+  assert.equal(ui.getByRole("button", { name: "Open Projects" }).disabled, false);
 });
