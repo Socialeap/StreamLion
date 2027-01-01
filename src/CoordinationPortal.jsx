@@ -45,7 +45,7 @@ import {
   TM_CAPTURE_PRESET,
 } from "./intake-templates.js";
 import {
-  PROJECT_TEMPLATES,
+  PROJECT_TEMPLATE_OPTIONS,
   projectTemplateById,
   projectTemplateFromIntake,
   projectTemplateIntakeId,
@@ -339,7 +339,7 @@ export default function CoordinationPortal({
         setSelectedTemplate((value) =>
           value === "" ||
           value === "preset:tm-spatial" ||
-          PROJECT_TEMPLATES.some(({ id }) => value === "preset:" + id) ||
+          PROJECT_TEMPLATE_OPTIONS.some(({ id }) => value === "preset:" + id) ||
           (result.templates || []).some((t) => t.id === value)
             ? value
             : "",
@@ -1179,7 +1179,7 @@ export default function CoordinationPortal({
                       <option value="preset:tm-spatial">
                         Optional TM service questions
                       </option>
-                      {PROJECT_TEMPLATES.map((template) => (
+                      {PROJECT_TEMPLATE_OPTIONS.map((template) => (
                         <option key={template.id} value={"preset:" + template.id}>
                           {template.intake.name}
                         </option>
@@ -1217,7 +1217,7 @@ export default function CoordinationPortal({
                       const options = [
                         ["", "Standard work order", null],
                         ["preset:tm-spatial", "Optional TM service questions", pinned?.id === preset.id ? pinned : preset],
-                        ...PROJECT_TEMPLATES.map((template) => [
+                        ...PROJECT_TEMPLATE_OPTIONS.map((template) => [
                           "preset:" + template.id,
                           template.intake.name,
                           pinned?.id === projectTemplateIntakeId(template)

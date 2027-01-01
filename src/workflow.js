@@ -7,6 +7,11 @@ import { legacyFields, intakeFor } from "./project-schema.js";
 import { validateTaskDetails, validateBriefDraft } from "./brief-tasks.js";
 import { validateExceptionDraft } from "./site-exceptions.js";
 import { PROJECT_TEMPLATES, projectTemplateFor } from "./project-templates.js";
+import {
+  productionIssues,
+  productionShot,
+  validateProductionPlan,
+} from "./production-plan.js";
 
 // A versioned observation uses the existing workbook headers and revision rules.
 import {
@@ -104,6 +109,7 @@ export function validateWorkflow(value, { draft = false } = {}) {
         value.baselineNotes.length > 2000))
   )
     throw new Error("Invalid visit details.");
+  if (value.production !== undefined) validateProductionPlan(value.production);
   if (value.briefDraft !== undefined) validateBriefDraft(value.briefDraft);
   if (value.exceptionDraft !== undefined)
     validateExceptionDraft(value.exceptionDraft);
@@ -207,9 +213,24 @@ function newRequirement(label, id) {
 
 function standardRequirements(project, template) {
   const outputs = briefRequirementLabels(project);
+  const shots = template.production
+    ? (project.scope || "").split(/\r?\n/).flatMap((line, index) => {
+        const quote = line.replace(/^\s*[-*•]\s*/, "").trim();
+        const shot = productionShot(quote);
+        return shot
+          ? [{
+              ...newRequirement(shot.label, `production-shot-${index + 1}`),
+              ...shot,
+              source: { field: "scope", name: "Agreed shot list", quote },
+            }]
+          : [];
+      })
+    : [];
+  const uniqueShots = [...new Map(shots.map((shot) => [shot.label.toLowerCase(), shot])).values()];
   if (
     !requirementLabelsFit(outputs) ||
-    outputs.length + template.checklist.length > CHECKLIST_MAX_TASKS
+    uniqueShots.some(({ label }) => label.length > 500) ||
+    outputs.length + uniqueShots.length + template.checklist.length > CHECKLIST_MAX_TASKS
   )
     return [];
   return [
@@ -217,6 +238,7 @@ function standardRequirements(project, template) {
       ...newRequirement(label, `template-${index + 1}`),
       kind,
     })),
+    ...uniqueShots,
     ...outputs.map((label, index) => ({
       ...newRequirement(label, `requested-output-${index + 1}`),
       kind: "delivery",
@@ -372,6 +394,9 @@ export function beforeLeaving(project, plan, notes, visitPhase) {
         detail: "Attach a reviewed photo from this viewpoint and visit.",
         state: "todo",
       });
+  }
+  for (const detail of productionIssues(template, plan)) {
+    items.push({ label: "Production readiness", detail, state: "todo" });
   }
   if (plan.briefDraft?.text.trim() || plan.briefDraft?.suggestions.length)
     items.push({

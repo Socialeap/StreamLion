@@ -728,18 +728,27 @@ export default function ProjectEditor({
                   (field) => field.group === current.group,
                 ).map((field) => {
                   const id = `project-${field.key}`;
+                  const serviceQuestion = projectTemplate?.production && projectTemplate.intake.questions.find(
+                    ({ field: key }) => key === field.key,
+                  );
+                  const fieldLabel = field.key === "scope" && projectTemplate?.production
+                    ? "Shot list and coverage"
+                    : field.label;
                   return (
                     <div
                       key={field.key}
                       className={`field ${field.type === "textarea" ? "wide" : ""}`}
                     >
                       <div className="field-title">
-                        <label htmlFor={id}>{field.label}</label>
+                        <label htmlFor={id}>{fieldLabel}</label>
                         <HelpTip
-                          label={field.label}
-                          text={FIELD_HELP[field.key]}
+                          label={fieldLabel}
+                          text={serviceQuestion?.help || FIELD_HELP[field.key]}
                         />
                       </div>
+                      {field.key === "scope" && serviceQuestion && (
+                        <small className="hint">{serviceQuestion.help}</small>
+                      )}
                       {field.type === "textarea" ? (
                         <textarea
                           id={id}

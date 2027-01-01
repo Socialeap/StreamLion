@@ -4,6 +4,8 @@ import ClientCoordinationStatus from "./ClientCoordinationStatus.jsx";
 import ProjectVoiceAnswers from "./ProjectVoiceAnswers.jsx";
 import BriefTaskBuilder from "./BriefTaskBuilder.jsx";
 import SiteException from "./SiteException.jsx";
+import ProductionPlan from "./ProductionPlan.jsx";
+import { productionIssues, productionShot } from "./production-plan.js";
 import { useEffect, useRef, useState } from "react";
 import {
   MapPin,
@@ -117,6 +119,7 @@ function ProjectHomeContent({
         : 0;
   });
   const [newLabel, setNewLabel] = useState("");
+  const [shotType, setShotType] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -156,6 +159,8 @@ function ProjectHomeContent({
     .filter(Boolean)
     .join(", ");
   const projectTemplate = projectTemplateFor(project);
+  const production = projectTemplate?.production;
+  const productionNeedsAttention = productionIssues(projectTemplate, plan).length > 0;
   const visit = projectTemplate?.visits?.find(
     ({ id }) => id === plan.visitPhase,
   );
@@ -432,12 +437,22 @@ function ProjectHomeContent({
           </article>
         ))}
       </div>
+      {production && panel !== 3 && (
+        <label>
+          Requirement type
+          <select value={shotType} onChange={(e) => setShotType(e.target.value)}>
+            <option value="">Work requirement</option>
+            {production.ground && <option value="Ground">Ground shot</option>}
+            {production.aerial && <option value="Aerial">Aerial shot</option>}
+          </select>
+        </label>
+      )}
       <div className="requirement-add">
         <label>
           Add a requirement
           <input
             value={newLabel}
-            maxLength={500}
+            maxLength={shotType && panel !== 3 ? 490 : 500}
             onChange={(e) => setNewLabel(e.target.value)}
             placeholder="e.g. Measure the rear door opening"
           />
@@ -447,16 +462,25 @@ function ProjectHomeContent({
             !newLabel.trim() || plan.requirements.length >= CHECKLIST_MAX_TASKS
           }
           onClick={() => {
+            const label = newLabel.trim();
+            const shot = panel !== 3 && shotType
+              ? productionShot(`${shotType}: ${label}`)
+              : null;
+            if (panel !== 3 && shotType && !shot) {
+              setError("Enter a shot to capture. For exclusions, add a work requirement.");
+              return;
+            }
             update({
               ...plan,
               requirements: [
                 ...plan.requirements,
                 {
                   id: crypto.randomUUID(),
-                  label: newLabel.trim(),
+                  label,
                   ...(panel === 3 ? { kind: "delivery" } : {}),
                   ...(panel !== 3 && visit ? { visitPhase: visit.id } : {}),
                   area: "",
+                  ...shot,
                   state: "todo",
                   reason: "",
                   evidence: [],
@@ -472,7 +496,9 @@ function ProjectHomeContent({
       <p className="hint">
         {visit
           ? "Label each field photo with its visit and viewpoint. Attach the reviewed photo to its checklist item."
-          : "Checked means you accounted for the request. Check scan alignment and platform quality separately."}
+          : production
+            ? "Review the shot list individually. Mark missed shots blocked and record why."
+            : "Checked means you accounted for the request. Check scan alignment and platform quality separately."}
       </p>
     </>
   );
@@ -645,6 +671,13 @@ function ProjectHomeContent({
                   </button>
                 )}
               </section>
+            )}
+            {production && (
+              <ProductionPlan
+                template={production}
+                value={plan.production}
+                onChange={(production) => update({ ...plan, production })}
+              />
             )}
             <BriefTaskBuilder
               project={project}
@@ -872,6 +905,7 @@ function ProjectHomeContent({
                 className="primary"
                 disabled={
                   visitNeedsAttention ||
+                  productionNeedsAttention ||
                   (visit && !visitNotes.trim()) ||
                   (checks.length > 0 &&
                     (!acknowledged ||
@@ -956,7 +990,9 @@ function ProjectHomeContent({
               Delivery status
               <select
                 value={plan.delivery}
-                disabled={!!projectTemplate && plan.visit !== "captured"}
+                disabled={
+                  !!projectTemplate && (plan.visit !== "captured" || productionNeedsAttention)
+                }
                 onChange={(e) => {
                   const next = e.target.value,
                     now = new Date().toISOString();

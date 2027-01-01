@@ -1067,7 +1067,7 @@ test("the first step browses templates without changing a draft and switches its
   assert.equal(ui.getByLabelText("Project name").value, "Survey this suite");
   assert.match(readDraft(key).fields.deliverables, /^Floor plan/);
   click("Step 1: Industry & template");
-  const slide = picker().getByRole("group", { name: "3 of 5" });
+  const slide = picker().getByRole("group", { name: "3 of 7" });
   fireEvent.touchStart(slide, { touches: [{ clientX: 175, clientY: 80 }] });
   fireEvent.touchEnd(slide, { changedTouches: [{ clientX: 40, clientY: 87 }] });
   assert.ok(picker().getByRole("heading", { name: "Property photography" }));
@@ -1076,4 +1076,35 @@ test("the first step browses templates without changing a draft and switches its
   assert.equal(readDraft(key).fields.sourceNotes, "");
   assert.equal(readDraft(key).fields.deliverables, "");
   assert.equal(ui.getByLabelText("Project name").value, "Survey this suite");
+});
+
+test("adds or removes drone coverage on the video card without clearing the draft", (t) => {
+  t.after(cleanup);
+  localStorage.clear();
+  const scope = "aerial-picker";
+  const key = projectDraftKey(scope, "new");
+  const ui = render(
+    <ProjectEditor draftScope={scope} onSave={async () => {}} onCancel={() => {}} />,
+  );
+  const click = (name) => fireEvent.click(ui.getByRole("button", { name, exact: true }));
+  click("Show Drone Photo & Video template");
+  assert.ok(ui.getByRole("heading", { name: "Drone Photo & Video" }));
+  assert.equal(ui.queryByRole("checkbox", { name: /Add drone coverage/ }), null);
+  click("Show On-Location Video Shoot template");
+  fireEvent.click(ui.getByRole("checkbox", { name: /Add drone coverage/ }));
+  click("Use template with drone coverage");
+  const link = ui.getByRole("link", { name: /Start a client request/ });
+  assert.match(link.getAttribute("href"), /projectTemplate=on-location-video-aerial-v1/);
+  fireEvent.change(ui.getByLabelText("Project name"), {
+    target: { value: "QA Walkthrough" },
+  });
+  click("Change project template");
+  assert.equal(ui.getByRole("checkbox", { name: /Add drone coverage/ }).checked, true);
+  fireEvent.click(ui.getByRole("checkbox", { name: /Add drone coverage/ }));
+  click("Use On-Location Video Shoot");
+  const { title, scope: shots, sourceNotes } = readDraft(key).fields;
+  assert.equal(title, "QA Walkthrough");
+  assert.match(sourceNotes, /template: on-location-video-v1$/);
+  assert.match(shots, /Ground:/);
+  assert.doesNotMatch(shots, /Aerial:/);
 });

@@ -7,8 +7,10 @@ import {
   FileText,
   HardHat,
   Ruler,
+  Video,
+  Plane,
 } from "lucide-react";
-import { PROJECT_TEMPLATES } from "./project-templates.js";
+import { aerialTemplateFor, PROJECT_TEMPLATES } from "./project-templates.js";
 
 const cards = [
   {
@@ -30,6 +32,8 @@ const cards = [
       "floor-plan-v1": Ruler,
       "property-photography-v1": Camera,
       "construction-progress-photography-v1": HardHat,
+      "on-location-video-v1": Video,
+      "drone-photo-video-v1": Plane,
     }[template.id] || FileText,
     template,
   })),
@@ -43,12 +47,16 @@ export default function ProjectTemplatePicker({
   const [index, setIndex] = useState(() =>
     Math.max(
       0,
-      cards.findIndex(({ template }) => template === selected),
+      cards.findIndex(({ template }) => template?.id === (selected?.baseId || selected?.id)),
     ),
   );
+  const [aerialSelection, setAerialSelection] = useState(selected?.baseId);
   const startTouch = useRef(null);
   const card = cards[index];
   const Icon = card.icon;
+  const aerial = aerialTemplateFor(card.template?.id);
+  const includeAerial = Boolean(aerial && aerialSelection === card.template?.id);
+  const choice = includeAerial ? aerial : card.template;
 
   function browse(direction) {
     setIndex(
@@ -141,24 +149,35 @@ export default function ProjectTemplatePicker({
         <dl className="project-template-outcomes">
           <div>
             <dt>Client brief</dt>
-            <dd>{card.brief}</dd>
+            <dd>{card.brief}{includeAerial && " Includes aerial views and a backup window."}</dd>
           </div>
           <div>
             <dt>Checklist</dt>
-            <dd>{card.checklist}</dd>
+            <dd>{card.checklist}{includeAerial && " Includes pilot, aircraft kit, and flight decision."}</dd>
           </div>
           <div>
             <dt>Handover</dt>
-            <dd>{card.handover}</dd>
+            <dd>{choice?.handoverTitle || card.handover}</dd>
           </div>
         </dl>
+        {aerial && (
+          <label className="check-label">
+            <input
+              type="checkbox"
+              checked={includeAerial}
+              disabled={disabled}
+              onChange={(event) => setAerialSelection(event.target.checked ? card.template.id : undefined)}
+            />
+            Add drone coverage to this project
+          </label>
+        )}
         <button
           type="button"
           className="primary"
           disabled={disabled}
-          onClick={() => onSelect(card.template)}
+          onClick={() => onSelect(choice)}
         >
-          Use {card.name} <ArrowRight size={16} aria-hidden="true" />
+          {includeAerial ? "Use template with drone coverage" : `Use ${card.name}`} <ArrowRight size={16} aria-hidden="true" />
         </button>
       </div>
       <span className="sr-only" aria-live="polite" aria-atomic="true">

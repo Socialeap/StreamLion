@@ -16,7 +16,6 @@
 
 .project-template-controls {
   justify-content: space-between;
-  gap: 4px;
   margin-block-end: 10px;
 }
 
@@ -34,7 +33,7 @@
 }
 
 .project-template-pagination > button {
-  width: clamp(28px, 9vw, 44px);
+  width: clamp(24px, 7.3vw, 40px);
   border-color: transparent;
   background: transparent;
   box-shadow: none;

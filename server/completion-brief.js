@@ -11,6 +11,7 @@ import {
   templateSourceNotes,
 } from "../src/project-templates.js";
 import { sha256Hex } from "./coordination-archive.js";
+import { productionIssues } from "../src/production-plan.js";
 
 // Use the verified Google heads, never a browser-supplied report or private
 // project fields. The exact bytes reviewed by the provider are the bytes sent.
@@ -59,6 +60,7 @@ export async function completionBrief(job, snapshot, brand, origin = "") {
           !plan.baselineNotes?.trim() ||
           !plan.siteLessons?.trim())) ||
       plan.scopeSignature !== scopeSignature(project) ||
+      productionIssues(template, plan).length > 0 ||
       plan.requirements.some(
         (item) =>
           item.kind !== "delivery" &&
